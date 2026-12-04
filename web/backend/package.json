@@ -8,7 +8,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "test": "tsx --test tests/**/*.test.ts"
+    "test": "mkdir -p /tmp/c2l_nvr_test_data /tmp/c2l_nvr_test_thumbs /tmp/c2l_nvr_test_rec && DATA_DIR=/tmp/c2l_nvr_test_data THUMBS_DIR=/tmp/c2l_nvr_test_thumbs RECORDINGS_DIR=/tmp/c2l_nvr_test_rec tsx --test --test-concurrency=1 tests/**/*.test.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^10.0.1",
