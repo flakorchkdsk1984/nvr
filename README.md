@@ -300,7 +300,17 @@ El NVR incluye **3 modos de grabación** intercambiables en caliente desde el pa
 
 ---
 
-## 8. Recomendaciones de Seguridad
+## 9. Analítica IA Local (`ai-engine`)
+
+El NVR incorpora clasificación local de eventos en **persona**, **animal** (`perro`, `gato`) y **vehículo** (`auto`, `moto`, `bicicleta`) usando **YOLOX-Tiny ONNX (`Apache-2.0`)**:
+- Corre aislado en el contenedor `c2l_ai_engine` (Python 3.11 + OpenCV + ONNX Runtime CPU, red interna `ai_internal` sin puertos expuestos al host ni salida a internet).
+- Se activa únicamente cuando `SoftwareMotionSource` detecta movimiento (con post-roll corto configurable), manteniendo consumo **0%** en reposo.
+- Si `ai-engine` se detiene, el NVR sigue grabando y detectando movimiento con normalidad.
+- Documentación completa: [docs/AI_ANALYTICS.md](docs/AI_ANALYTICS.md) y [docs/LICENSES.md](docs/LICENSES.md).
+
+---
+
+## 10. Recomendaciones de Seguridad
 
 > [!WARNING]
 > 1. **Contraseña de la cámara:** Actualmente el usuario `admin` de la cámara tiene contraseña vacía por defecto. Se recomienda ingresar a la app móvil de EseeCloud y configurar una contraseña segura de dispositivo, actualizando luego `CAMERA_PASS` en tu archivo `.env` o `docker-compose.yml`.
