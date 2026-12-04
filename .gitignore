@@ -49,6 +49,7 @@ dist/
 
 # Test artifacts & media
 test_*
+!ai-engine/tests/test_detector.py
 *.mp4
 *.jpg
 *.jpeg
