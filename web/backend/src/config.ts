@@ -70,6 +70,15 @@ const ConfigSchema = z.object({
 
   FFMPEG_PATH: z.string().default(process.env.FFMPEG_PATH || defaultFfmpeg),
   FFPROBE_PATH: z.string().default(process.env.FFPROBE_PATH || defaultFfprobe),
+
+  // AI Analytics Engine
+  AI_ENABLED: z.string().default('true').transform((v) => v.toLowerCase() === 'true'),
+  AI_ENGINE_URL: z.string().default('http://ai-engine:8090'),
+  AI_ENGINE_TOKEN: z.string().default(''),
+  AI_CAMERA_ID: z.string().default('c2l-y-a'),
+  AI_SAMPLE_FPS: z.coerce.number().min(0.25).max(5).default(1),
+  AI_POSTROLL_S: z.coerce.number().min(0).max(30).default(4),
+  AI_CLASS_COOLDOWN_S: z.coerce.number().min(0).max(120).default(8),
 });
 
 const parsed = ConfigSchema.safeParse(process.env);

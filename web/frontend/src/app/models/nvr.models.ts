@@ -108,6 +108,37 @@ export interface MotionEvent {
   snapshot_path: string | null;
   source: string;
   created_at: string;
+  ai_class?: string | null;
+  ai_category?: 'persona' | 'animal' | 'vehiculo' | string | null;
+  ai_confidence?: number | null;
+  ai_bbox?: string | null;
+  ai_detections?: string | null;
+  ai_snapshot_path?: string | null;
+}
+
+export interface AiStatusResponse {
+  enabled: boolean;
+  online: boolean;
+  sampleFps: number;
+  postrollSeconds: number;
+  classCooldownSeconds: number;
+  activeEventId: number | null;
+  lastCheckAt: string | null;
+  lastError: string | null;
+  engine: {
+    status?: string;
+    model?: string;
+    model_version?: string;
+    model_license?: string;
+    last_inference_ms?: number | null;
+    avg_inference_ms?: number | null;
+    total_inferences?: number;
+    total_detections?: number;
+    rss_mb?: number;
+    cpu_percent?: number;
+    queue_size?: number;
+    dropped_stale?: number;
+  } | null;
 }
 
 export interface EventRecordingMatch {

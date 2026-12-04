@@ -912,11 +912,61 @@
         <!-- Events & Timeline Header Controls -->
         <div class="events-header">
           <div class="title-col">
-            <h3>⚡ Registro y Timeline Histórico de Eventos</h3>
-            <span class="subtext">Consulta cronológica de eventos de movimiento vinculados a grabaciones con mini-reproductor</span>
+            <div class="events-title-row">
+              <h3>⚡ Registro y Timeline Histórico de Eventos</h3>
+              @if (nvr.aiStatus(); as ais) {
+                <span
+                  class="ai-status-pill"
+                  [class.online]="ais.online"
+                  [class.offline]="!ais.online"
+                  [title]="ais.online ? ('IA activa: ' + (ais.engine?.model || 'yolox-tiny') + ' | Latencia: ' + (ais.engine?.last_inference_ms ?? '—') + ' ms') : ('IA offline (NVR operativo): ' + (ais.lastError || 'desconectado'))"
+                >
+                  @if (ais.online) {
+                    🤖 IA Activa ({{ ais.engine?.model || 'yolox-tiny' }})
+                  } @else if (!ais.enabled) {
+                    🤖 IA Desactivada
+                  } @else {
+                    ⚠️ IA Offline
+                  }
+                </span>
+              }
+            </div>
+            <span class="subtext">Consulta cronológica de eventos de movimiento y clasificación IA local vinculados a grabaciones</span>
           </div>
 
           <div class="events-controls-row">
+            <!-- AI Category Filter Pills -->
+            <div class="ai-category-filter" role="group" aria-label="Filtrar por categoría IA">
+              <button
+                class="pill-btn"
+                [class.active]="timelineCategoryFilter() === ''"
+                (click)="timelineCategoryFilter.set(''); onTimelineFilterChange()"
+              >
+                Todas
+              </button>
+              <button
+                class="pill-btn cat-persona"
+                [class.active]="timelineCategoryFilter() === 'persona'"
+                (click)="timelineCategoryFilter.set('persona'); onTimelineFilterChange()"
+              >
+                🧑 Persona
+              </button>
+              <button
+                class="pill-btn cat-animal"
+                [class.active]="timelineCategoryFilter() === 'animal'"
+                (click)="timelineCategoryFilter.set('animal'); onTimelineFilterChange()"
+              >
+                🐾 Animal
+              </button>
+              <button
+                class="pill-btn cat-vehiculo"
+                [class.active]="timelineCategoryFilter() === 'vehiculo'"
+                (click)="timelineCategoryFilter.set('vehiculo'); onTimelineFilterChange()"
+              >
+                🚗 Vehículo
+              </button>
+            </div>
+
             <!-- View Mode Switcher -->
             <div class="view-mode-toggle">
               <button
@@ -973,7 +1023,7 @@
               />
             </div>
 
-            @if (timelineDateFilter() || timelineSearchFilter()) {
+            @if (timelineDateFilter() || timelineSearchFilter() || timelineCategoryFilter()) {
               <button class="btn-clear-filter" (click)="clearTimelineFilters()" title="Limpiar filtros">
                 ✕ Limpiar
               </button>
@@ -995,7 +1045,7 @@
             <span class="no-events-icon">👁️</span>
             <h4>No se encontraron eventos</h4>
             <p>
-              @if (timelineDateFilter() || timelineSearchFilter()) {
+              @if (timelineDateFilter() || timelineSearchFilter() || timelineCategoryFilter()) {
                 No hay eventos que coincidan con los filtros aplicados. Intenta limpiar los filtros.
               } @else {
                 Cuando ocurra movimiento en el campo visual de la cámara, los eventos se registrarán con su captura y clip de video automáticamente.
@@ -1029,12 +1079,10 @@
                         (click)="toggleEventSelection(item)"
                       >
                         <!-- Preview Thumbnail -->
-                        <td class="td-preview" (click)="$event.stopPropagation(); openSnapshotModal(item.snapshot_path ? '/api/events/' + item.id + '/snapshot' : (item.recording.thumbUrl || ''), 'Captura Evento #' + item.id + ' (' + item.start_time + ')')">
+                        <td class="td-preview" (click)="$event.stopPropagation(); openEventSnapshotModal(item)">
                           <div class="table-thumb-wrap">
-                            @if (item.recording.hasRecording && item.recording.thumbUrl) {
-                              <img [src]="item.recording.thumbUrl" alt="Miniatura video" class="row-thumb" loading="lazy" />
-                            } @else if (item.snapshot_path) {
-                              <img [src]="'/api/events/' + item.id + '/snapshot'" alt="Captura evento" class="row-thumb" loading="lazy" />
+                            @if (getEventThumbSrc(item); as thumbSrc) {
+                              <img [src]="thumbSrc" alt="Miniatura evento" class="row-thumb" loading="lazy" />
                             } @else {
                               <div class="row-thumb-placeholder">📷</div>
                             }
@@ -1045,6 +1093,11 @@
                         <!-- ID -->
                         <td class="td-id">
                           <span class="event-id-badge">#{{ item.id }}</span>
+                          @if (item.ai_class && item.ai_confidence) {
+                            <span class="ai-label-pill" [class]="'cat-' + (item.ai_category || 'other')">
+                              {{ formatAiCategoryIcon(item.ai_category) }} {{ item.ai_class }} · {{ Math.round(item.ai_confidence * 100) }}%
+                            </span>
+                          }
                         </td>
 
                         <!-- Timestamp -->
@@ -1107,7 +1160,7 @@
 
                           <button
                             class="btn-row-action snap"
-                            (click)="openSnapshotModal('/api/events/' + item.id + '/snapshot', 'Captura Evento #' + item.id)"
+                            (click)="openEventSnapshotModal(item)"
                             title="Ver captura fotográfica"
                           >
                             📷
@@ -1248,17 +1301,20 @@
                 >
                   <div
                     class="event-thumb-box"
-                    (click)="openSnapshotModal(item.snapshot_path ? '/api/events/' + item.id + '/snapshot' : (item.recording.thumbUrl || ''), 'Captura Evento #' + item.id + ' (' + item.start_time + ')')"
+                    (click)="openEventSnapshotModal(item)"
                   >
-                    @if (item.recording.hasRecording && item.recording.thumbUrl) {
-                      <img [src]="item.recording.thumbUrl" alt="Miniatura" class="event-thumb-img" loading="lazy" />
-                    } @else if (item.snapshot_path) {
-                      <img [src]="'/api/events/' + item.id + '/snapshot'" alt="Captura" class="event-thumb-img" loading="lazy" />
+                    @if (getEventThumbSrc(item); as thumbSrc) {
+                      <img [src]="thumbSrc" alt="Miniatura" class="event-thumb-img" loading="lazy" />
                     } @else {
                       <div class="event-thumb-placeholder">📷 Sin Captura</div>
                     }
 
                     <span class="view-badge">🔍 Foto</span>
+                    @if (item.ai_class && item.ai_confidence) {
+                      <span class="ai-card-thumb-badge" [class]="'cat-' + (item.ai_category || 'other')">
+                        {{ formatAiCategoryIcon(item.ai_category) }} {{ item.ai_class }} {{ Math.round(item.ai_confidence * 100) }}%
+                      </span>
+                    }
                     @if (!item.end_time) {
                       <span class="live-event-badge pulse-red">EN CURSO</span>
                     }
@@ -1270,6 +1326,11 @@
                   <div class="event-body">
                     <div class="event-top-line">
                       <span class="event-id-tag">#{{ item.id }}</span>
+                      @if (item.ai_class && item.ai_confidence) {
+                        <span class="ai-label-pill" [class]="'cat-' + (item.ai_category || 'other')">
+                          {{ formatAiCategoryIcon(item.ai_category) }} {{ item.ai_class }} · {{ Math.round(item.ai_confidence * 100) }}%
+                        </span>
+                      }
                       <span class="event-score-tag">Intensidad: {{ item.score.toFixed(1) }}%</span>
                     </div>
 
@@ -1616,8 +1677,20 @@
   <div class="modal-backdrop" (click)="closeSnapshotModal()">
     <div class="modal-box snapshot-preview-box" (click)="$event.stopPropagation()">
       <div class="snapshot-modal-header">
-        <h4>📷 {{ modal.title }}</h4>
-        <button class="btn-close-snap" (click)="closeSnapshotModal()">✕</button>
+        <div class="snap-header-title">
+          <h4>📷 {{ modal.title }}</h4>
+          @if (modal.aiLabel) {
+            <span class="snap-ai-chip">{{ modal.aiLabel }}</span>
+          }
+        </div>
+        <div class="snap-header-actions">
+          @if (modal.boxUrl && modal.rawUrl) {
+            <button class="btn-toggle-box" (click)="toggleSnapshotBoxVariant()">
+              {{ modal.showingBox ? '🔲 Ver Sin Box' : '🎯 Ver Con Box' }}
+            </button>
+          }
+          <button class="btn-close-snap" (click)="closeSnapshotModal()">✕</button>
+        </div>
       </div>
       <div class="snapshot-modal-body">
         <img [src]="modal.url" alt="Captura ampliada" class="full-size-snapshot" />

@@ -4,6 +4,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { config } from './config.js';
 import { addLog } from './logger.js';
 import { findRecordingForEvent } from './recordings.js';
+import { applyMigrations } from './migrations.js';
+export const ALLOWED_AI_CATEGORIES = ['persona', 'animal', 'vehiculo'];
+export const ALLOWED_AI_CLASSES = ['persona', 'perro', 'gato', 'auto', 'moto', 'bicicleta'];
 let dbInstance = null;
 function getDb() {
     if (dbInstance)
@@ -18,6 +21,11 @@ function getDb() {
     }
     const dbPath = path.join(dbDir, 'events.sqlite');
     dbInstance = new DatabaseSync(dbPath);
+    dbInstance.exec(`PRAGMA busy_timeout = 5000;`);
+    try {
+        dbInstance.exec(`PRAGMA journal_mode = WAL;`);
+    }
+    catch { }
     // Initialize schema
     dbInstance.exec(`
     CREATE TABLE IF NOT EXISTS motion_events (
@@ -32,6 +40,7 @@ function getDb() {
     );
     CREATE INDEX IF NOT EXISTS idx_events_start ON motion_events(start_time);
   `);
+    applyMigrations(dbInstance);
     return dbInstance;
 }
 export function recordMotionStart(source = 'software', score = 0, snapshotBuffer) {
@@ -92,23 +101,114 @@ export function recordMotionEnd(id, maxScore) {
         score: finalScore,
     };
 }
-export function getEvents(date, limit = 100) {
-    const db = getDb();
-    if (date) {
-        const stmt = db.prepare(`
-      SELECT * FROM motion_events
-      WHERE start_time LIKE ?
-      ORDER BY id DESC
-      LIMIT ?
-    `);
-        return stmt.all(`${date}%`, limit);
+function buildEventFilterSql(filters) {
+    const whereConditions = [];
+    const params = [];
+    if (filters.date && /^\d{4}-\d{2}-\d{2}$/.test(filters.date)) {
+        whereConditions.push('start_time LIKE ?');
+        params.push(`${filters.date}%`);
     }
+    if (filters.category && ALLOWED_AI_CATEGORIES.includes(filters.category)) {
+        whereConditions.push('ai_category = ?');
+        params.push(filters.category);
+    }
+    if (filters.aiClass && ALLOWED_AI_CLASSES.includes(filters.aiClass)) {
+        whereConditions.push('ai_class = ?');
+        params.push(filters.aiClass);
+    }
+    if (typeof filters.minConfidence === 'number' &&
+        !isNaN(filters.minConfidence) &&
+        filters.minConfidence > 0 &&
+        filters.minConfidence <= 1) {
+        whereConditions.push('ai_confidence >= ?');
+        params.push(filters.minConfidence);
+    }
+    if (filters.search && filters.search.trim()) {
+        const s = `%${filters.search.trim()}%`;
+        whereConditions.push('(CAST(id AS TEXT) LIKE ? OR source LIKE ? OR COALESCE(ai_class, \'\') LIKE ? OR COALESCE(ai_category, \'\') LIKE ?)');
+        params.push(s, s, s, s);
+    }
+    return {
+        whereClause: whereConditions.length > 0 ? `WHERE ${whereConditions.join(' AND ')}` : '',
+        params,
+    };
+}
+export function getEvents(dateOrFilters, legacyLimit = 100) {
+    const db = getDb();
+    const filters = typeof dateOrFilters === 'string'
+        ? { date: dateOrFilters, limit: legacyLimit }
+        : dateOrFilters || {};
+    const limit = Math.min(200, Math.max(1, Number(filters.limit ?? legacyLimit) || 100));
+    const { whereClause, params } = buildEventFilterSql(filters);
     const stmt = db.prepare(`
     SELECT * FROM motion_events
+    ${whereClause}
     ORDER BY id DESC
     LIMIT ?
   `);
-    return stmt.all(limit);
+    return stmt.all(...params, limit);
+}
+export function updateEventAiMetadata(id, data) {
+    const db = getDb();
+    const existing = getEventById(id);
+    if (!existing)
+        return null;
+    const eventsDir = path.join(config.DATA_DIR, 'events');
+    if (!fs.existsSync(eventsDir)) {
+        fs.mkdirSync(eventsDir, { recursive: true });
+    }
+    let rawSnapPath = existing.snapshot_path;
+    if (data.rawSnapshotBuf && data.rawSnapshotBuf.length > 0) {
+        try {
+            const nextRaw = `snap_${id}_${Date.now()}_raw.jpg`;
+            fs.writeFileSync(path.join(eventsDir, nextRaw), data.rawSnapshotBuf);
+            if (rawSnapPath && rawSnapPath !== nextRaw) {
+                try {
+                    const oldPath = path.join(eventsDir, rawSnapPath);
+                    if (fs.existsSync(oldPath))
+                        fs.unlinkSync(oldPath);
+                }
+                catch { }
+            }
+            rawSnapPath = nextRaw;
+        }
+        catch (err) {
+            addLog('warn', `No se pudo guardar snapshot sin box para evento ${id}: ${err.message}`);
+        }
+    }
+    let aiSnapPath = existing.ai_snapshot_path || null;
+    if (data.annotatedSnapshotBuf && data.annotatedSnapshotBuf.length > 0) {
+        try {
+            const nextAi = `snap_${id}_${Date.now()}_ai.jpg`;
+            fs.writeFileSync(path.join(eventsDir, nextAi), data.annotatedSnapshotBuf);
+            if (aiSnapPath && aiSnapPath !== nextAi) {
+                try {
+                    const oldAi = path.join(eventsDir, aiSnapPath);
+                    if (fs.existsSync(oldAi))
+                        fs.unlinkSync(oldAi);
+                }
+                catch { }
+            }
+            aiSnapPath = nextAi;
+        }
+        catch (err) {
+            addLog('warn', `No se pudo guardar snapshot con box para evento ${id}: ${err.message}`);
+        }
+    }
+    const bboxJson = JSON.stringify(data.aiBbox);
+    const detsJson = JSON.stringify(data.aiDetections);
+    db.prepare(`
+    UPDATE motion_events
+    SET ai_class = ?,
+        ai_category = ?,
+        ai_confidence = ?,
+        ai_bbox = ?,
+        ai_detections = ?,
+        snapshot_path = ?,
+        ai_snapshot_path = ?
+    WHERE id = ?
+  `).run(data.aiClass, data.aiCategory, data.aiConfidence, bboxJson, detsJson, rawSnapPath, aiSnapPath, id);
+    return getEventById(id);
 }
 export function getEventById(id) {
     const db = getDb();
@@ -137,11 +237,23 @@ export function closeOrphanedEvents() {
         return 0;
     }
 }
-export function getEventSnapshot(id) {
+export function getEventSnapshot(id, variant = 'raw') {
     const event = getEventById(id);
-    if (!event || !event.snapshot_path)
+    if (!event)
         return null;
-    const fullPath = path.join(config.DATA_DIR, 'events', event.snapshot_path);
+    const eventsDir = path.join(config.DATA_DIR, 'events');
+    if (variant === 'box' && event.ai_snapshot_path) {
+        const aiPath = path.join(eventsDir, event.ai_snapshot_path);
+        if (fs.existsSync(aiPath)) {
+            return {
+                buffer: fs.readFileSync(aiPath),
+                contentType: 'image/jpeg',
+            };
+        }
+    }
+    if (!event.snapshot_path)
+        return null;
+    const fullPath = path.join(eventsDir, event.snapshot_path);
     if (!fs.existsSync(fullPath))
         return null;
     return {
@@ -153,15 +265,17 @@ export function cleanupOldEvents(retentionDays) {
     try {
         const db = getDb();
         const cutoffDate = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
-        const oldRows = db.prepare(`SELECT id, snapshot_path FROM motion_events WHERE start_time < ?`).all(cutoffDate);
+        const oldRows = db.prepare(`SELECT id, snapshot_path, ai_snapshot_path FROM motion_events WHERE start_time < ?`).all(cutoffDate);
         for (const row of oldRows) {
-            if (row.snapshot_path) {
-                try {
-                    const snapFile = path.join(config.DATA_DIR, 'events', row.snapshot_path);
-                    if (fs.existsSync(snapFile))
-                        fs.unlinkSync(snapFile);
+            for (const fileName of [row.snapshot_path, row.ai_snapshot_path]) {
+                if (fileName) {
+                    try {
+                        const snapFile = path.join(config.DATA_DIR, 'events', fileName);
+                        if (fs.existsSync(snapFile))
+                            fs.unlinkSync(snapFile);
+                    }
+                    catch { }
                 }
-                catch { }
             }
         }
         const deleteStmt = db.prepare(`DELETE FROM motion_events WHERE start_time < ?`);
@@ -190,18 +304,13 @@ export function getTimelineEvents(query = {}) {
     const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
     const sortDirection = query.sort === 'desc' ? 'DESC' : 'ASC'; // Default ASC per requirement!
     const offset = (page - 1) * limit;
-    const whereConditions = [];
-    const params = [];
-    if (query.date && /^\d{4}-\d{2}-\d{2}$/.test(query.date)) {
-        whereConditions.push('start_time LIKE ?');
-        params.push(`${query.date}%`);
-    }
-    if (query.search && query.search.trim()) {
-        const s = `%${query.search.trim()}%`;
-        whereConditions.push('(id LIKE ? OR source LIKE ?)');
-        params.push(s, s);
-    }
-    const whereClause = whereConditions.length > 0 ? `WHERE ${whereConditions.join(' AND ')}` : '';
+    const { whereClause, params } = buildEventFilterSql({
+        date: query.date,
+        search: query.search,
+        category: query.category,
+        aiClass: query.aiClass,
+        minConfidence: query.minConfidence,
+    });
     // Get total count
     const countStmt = db.prepare(`SELECT COUNT(*) as count FROM motion_events ${whereClause}`);
     const countRow = countStmt.get(...params);

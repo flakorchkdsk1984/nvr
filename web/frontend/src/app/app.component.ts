@@ -49,7 +49,14 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
   lightLoading = signal<boolean>(false);
 
   // Selected snapshot for preview modal
-  selectedSnapshotModal = signal<{ url: string; title: string } | null>(null);
+  selectedSnapshotModal = signal<{
+    url: string;
+    boxUrl?: string;
+    rawUrl?: string;
+    showingBox?: boolean;
+    title: string;
+    aiLabel?: string;
+  } | null>(null);
 
   // Motion stream cleanup
   private cleanupMotionStream?: () => void;
@@ -141,6 +148,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
   timelineSort = signal<'asc' | 'desc'>('desc');
   timelineDateFilter = signal<string>('');
   timelineSearchFilter = signal<string>('');
+  timelineCategoryFilter = signal<string>('');
   timelinePage = signal<number>(1);
   timelineLimit = signal<number>(20);
 
@@ -328,6 +336,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
       setTimeout(() => this.initLivePlayer(), 150);
     } else if (tab === 'events') {
       this.nvr.fetchEvents().subscribe();
+      this.nvr.fetchAiStatus().subscribe();
       this.loadTimeline();
     }
   }
@@ -506,8 +515,59 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
     this.selectedSnapshotModal.set({ url, title });
   }
 
+  openEventSnapshotModal(item: TimelineItem) {
+    const rawUrl = item.snapshot_path
+      ? `/api/events/${item.id}/snapshot?variant=raw`
+      : (item.recording.thumbUrl || '');
+    const hasBox = Boolean(item.ai_snapshot_path);
+    const boxUrl = hasBox ? `/api/events/${item.id}/snapshot?variant=box` : undefined;
+    const aiLabel = item.ai_class && item.ai_confidence
+      ? `${this.formatAiCategoryIcon(item.ai_category)} ${item.ai_class} (${Math.round(item.ai_confidence * 100)}%)`
+      : undefined;
+
+    this.selectedSnapshotModal.set({
+      url: boxUrl || rawUrl,
+      boxUrl,
+      rawUrl,
+      showingBox: hasBox,
+      title: `Captura Evento #${item.id} (${item.start_time.slice(0, 19).replace('T', ' ')})`,
+      aiLabel,
+    });
+  }
+
+  toggleSnapshotBoxVariant() {
+    const cur = this.selectedSnapshotModal();
+    if (!cur || !cur.boxUrl || !cur.rawUrl) return;
+    const nextBox = !cur.showingBox;
+    this.selectedSnapshotModal.set({
+      ...cur,
+      showingBox: nextBox,
+      url: nextBox ? cur.boxUrl : cur.rawUrl,
+    });
+  }
+
   closeSnapshotModal() {
     this.selectedSnapshotModal.set(null);
+  }
+
+  formatAiCategoryIcon(cat?: string | null): string {
+    if (cat === 'persona') return '🧑';
+    if (cat === 'animal') return '🐾';
+    if (cat === 'vehiculo') return '🚗';
+    return '👁️';
+  }
+
+  getEventThumbSrc(item: TimelineItem): string | null {
+    if (item.ai_snapshot_path) {
+      return `/api/events/${item.id}/snapshot?variant=box`;
+    }
+    if (item.recording?.hasRecording && item.recording.thumbUrl) {
+      return item.recording.thumbUrl;
+    }
+    if (item.snapshot_path) {
+      return `/api/events/${item.id}/snapshot?variant=raw`;
+    }
+    return null;
   }
 
   // Legacy Recorder Control (toggles continuous <-> paused)
@@ -1234,7 +1294,8 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         this.timelineLimit(),
         this.timelineSort(),
         this.timelineDateFilter() || undefined,
-        this.timelineSearchFilter() || undefined
+        this.timelineSearchFilter() || undefined,
+        this.timelineCategoryFilter() || undefined
       )
       .subscribe();
   }
@@ -1266,6 +1327,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
   clearTimelineFilters() {
     this.timelineDateFilter.set('');
     this.timelineSearchFilter.set('');
+    this.timelineCategoryFilter.set('');
     this.timelinePage.set(1);
     this.loadTimeline();
   }

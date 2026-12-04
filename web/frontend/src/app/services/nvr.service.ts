@@ -13,6 +13,7 @@ import {
   LightState,
   DayNightState,
   MotionEvent,
+  AiStatusResponse,
   RecorderStatus,
   TimelineItem,
   TimelinePagination,
@@ -56,6 +57,7 @@ export class NvrService {
   dayNight = signal<DayNightState>({ state: 'unknown', source: 'inferred', saturation: 0, brightness: 0, updatedAt: '' });
   recorderStatus = signal<RecorderStatus>({ mode: 'continuous', active: false, isRecordingMotion: false, prerollBufferCount: 0 });
   events = signal<MotionEvent[]>([]);
+  aiStatus = signal<AiStatusResponse | null>(null);
   timelineItems = signal<TimelineItem[]>([]);
   timelinePagination = signal<TimelinePagination>({ page: 1, limit: 20, totalItems: 0, totalPages: 1, sort: 'desc' });
   timelineLoading = signal<boolean>(false);
@@ -300,9 +302,32 @@ export class NvrService {
     );
   }
 
-  // Motion Events
-  fetchEvents(date?: string): Observable<MotionEvent[]> {
-    const url = date ? `/api/events?date=${date}` : '/api/events';
+  // Motion Events & AI Status
+  fetchAiStatus(): Observable<AiStatusResponse> {
+    return this.http.get<AiStatusResponse>('/api/ai/status').pipe(
+      tap((st) => this.aiStatus.set(st)),
+      catchError(() => {
+        this.aiStatus.set(null);
+        return of({
+          enabled: false,
+          online: false,
+          sampleFps: 1,
+          postrollSeconds: 4,
+          classCooldownSeconds: 8,
+          activeEventId: null,
+          lastCheckAt: null,
+          lastError: 'No disponible',
+          engine: null,
+        });
+      })
+    );
+  }
+
+  fetchEvents(date?: string, category?: string): Observable<MotionEvent[]> {
+    const params: string[] = [];
+    if (date) params.push(`date=${encodeURIComponent(date)}`);
+    if (category) params.push(`category=${encodeURIComponent(category)}`);
+    const url = params.length ? `/api/events?${params.join('&')}` : '/api/events';
     return this.http.get<MotionEvent[]>(url).pipe(
       tap((list) => this.events.set(list))
     );
@@ -314,12 +339,16 @@ export class NvrService {
     limit: number = 20,
     sort: 'asc' | 'desc' = 'asc',
     date?: string,
-    search?: string
+    search?: string,
+    category?: string,
+    minConfidence?: number
   ): Observable<TimelineResponse> {
     this.timelineLoading.set(true);
     const params: string[] = [`page=${page}`, `limit=${limit}`, `sort=${sort}`];
     if (date) params.push(`date=${encodeURIComponent(date)}`);
     if (search) params.push(`search=${encodeURIComponent(search)}`);
+    if (category) params.push(`category=${encodeURIComponent(category)}`);
+    if (minConfidence && minConfidence > 0) params.push(`minConfidence=${minConfidence}`);
     const url = `/api/timeline?${params.join('&')}`;
 
     return this.http.get<TimelineResponse>(url).pipe(
@@ -382,6 +411,13 @@ export class NvrService {
           this.timelineItems.update((list) =>
             list.map((item) => (item.id === msg.event.id ? { ...item, ...msg.event } : item))
           );
+        } else if (msg.type === 'ai_detection' && msg.event) {
+          this.events.update((list) =>
+            list.map((e) => (e.id === msg.event.id ? { ...e, ...msg.event } : e))
+          );
+          this.timelineItems.update((list) =>
+            list.map((item) => (item.id === msg.event.id ? { ...item, ...msg.event } : item))
+          );
         }
       } catch {}
     };
@@ -410,5 +446,6 @@ export class NvrService {
     this.fetchDayNight().subscribe();
     this.fetchRecorderStatus().subscribe();
     this.fetchEvents().subscribe();
+    this.fetchAiStatus().subscribe();
   }
 }

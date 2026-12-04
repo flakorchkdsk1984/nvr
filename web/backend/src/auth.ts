@@ -55,3 +55,27 @@ export const AUTH_COOKIE_OPTS = {
   sameSite: 'lax' as const,
   maxAge: 7 * 24 * 3600, // 7 days in seconds
 };
+
+/**
+ * Lightweight sliding-window rate limiter preHandler for sensitive endpoints.
+ */
+export function createRateLimiter(maxRequests: number = 120, windowMs: number = 60_000) {
+  const hits = new Map<string, number[]>();
+
+  return async function rateLimitPreHandler(req: FastifyRequest, reply: FastifyReply) {
+    const key = req.ip || 'unknown';
+    const now = Date.now();
+    const windowStart = now - windowMs;
+
+    const prev = hits.get(key) || [];
+    const recent = prev.filter((t) => t > windowStart);
+
+    if (recent.length >= maxRequests) {
+      reply.status(429).send({ error: 'Too many requests, please slow down.' });
+      return reply;
+    }
+
+    recent.push(now);
+    hits.set(key, recent);
+  };
+}

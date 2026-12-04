@@ -19,6 +19,7 @@ import {
   verifyUserCredentials,
   createToken,
   AUTH_COOKIE_OPTS,
+  createRateLimiter,
 } from './auth.js';
 import {
   PtzMoveSchema,
@@ -68,9 +69,14 @@ import {
   getEventRecording,
   getTimelineEvents,
   closeOrphanedEvents,
+  ALLOWED_AI_CATEGORIES,
+  ALLOWED_AI_CLASSES,
 } from './events.js';
 import { getMotionEngine, startMotionEngine, stopMotionEngine } from './motion.js';
 import { getRecorderManager, initRecorderManager, RecordingMode } from './recorder-manager.js';
+import { initAiBridge, getAiStatus, aiBridgeEvents } from './ai-bridge.js';
+
+const aiEventsRateLimiter = createRateLimiter(120, 60_000);
 
 export const fastify = Fastify({
   logger: false,
@@ -374,30 +380,55 @@ fastify.register(async (protectedRoutes) => {
   });
 
   // ==========================================
-  // MOTION DETECTION & EVENTS
+  // MOTION DETECTION, AI STATUS & EVENTS
   // ==========================================
   protectedRoutes.get('/api/motion/status', async () => {
     return getMotionEngine().getStatus();
   });
 
-  protectedRoutes.get('/api/events', async (req) => {
-    const { date, limit } = req.query as { date?: string; limit?: string };
-    const max = limit ? parseInt(limit, 10) : 100;
-    return getEvents(date, isNaN(max) ? 100 : max);
+  protectedRoutes.get('/api/ai/status', { preHandler: aiEventsRateLimiter }, async () => {
+    return await getAiStatus();
+  });
+
+  protectedRoutes.get('/api/events', { preHandler: aiEventsRateLimiter }, async (req, reply) => {
+    const querySchema = z.object({
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      limit: z.coerce.number().int().min(1).max(200).optional(),
+      category: z.enum(ALLOWED_AI_CATEGORIES).optional(),
+      class: z.enum(ALLOWED_AI_CLASSES).optional(),
+      minConfidence: z.coerce.number().min(0).max(1).optional(),
+    });
+    const rawQuery = req.query as Record<string, any>;
+    const normalized = Object.fromEntries(
+      Object.entries(rawQuery || {}).filter(([, v]) => v !== '' && v !== undefined)
+    );
+    const parse = querySchema.safeParse(normalized);
+    if (!parse.success) {
+      return reply.status(400).send({ error: 'Parámetros de filtro inválidos', details: parse.error.format() });
+    }
+    return getEvents({
+      date: parse.data.date,
+      limit: parse.data.limit ?? 100,
+      category: parse.data.category,
+      aiClass: parse.data.class,
+      minConfidence: parse.data.minConfidence,
+    });
   });
 
   protectedRoutes.get('/api/events/:id/snapshot', async (req, reply) => {
     const { id } = req.params as { id: string };
+    const { variant } = req.query as { variant?: string };
     const idNum = parseInt(id, 10);
     if (isNaN(idNum)) {
       return reply.status(400).send({ error: 'ID de evento inválido' });
     }
-    const snap = getEventSnapshot(idNum);
+    const snapVariant = variant === 'box' ? 'box' : 'raw';
+    const snap = getEventSnapshot(idNum, snapVariant);
     if (!snap) {
       return reply.status(404).send({ error: 'Captura no encontrada para este evento' });
     }
     reply.header('Content-Type', snap.contentType);
-    reply.header('Cache-Control', 'public, max-age=86400');
+    reply.header('Cache-Control', 'no-cache');
     return reply.send(snap.buffer);
   });
 
@@ -411,20 +442,34 @@ fastify.register(async (protectedRoutes) => {
     return { eventId: idNum, ...rec };
   });
 
-  protectedRoutes.get('/api/timeline', async (req) => {
-    const query = req.query as {
-      page?: string;
-      limit?: string;
-      sort?: 'asc' | 'desc';
-      date?: string;
-      search?: string;
-    };
+  protectedRoutes.get('/api/timeline', { preHandler: aiEventsRateLimiter }, async (req, reply) => {
+    const querySchema = z.object({
+      page: z.coerce.number().int().min(1).optional(),
+      limit: z.coerce.number().int().min(1).max(100).optional(),
+      sort: z.enum(['asc', 'desc']).optional(),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      search: z.string().max(64).optional(),
+      category: z.enum(ALLOWED_AI_CATEGORIES).optional(),
+      class: z.enum(ALLOWED_AI_CLASSES).optional(),
+      minConfidence: z.coerce.number().min(0).max(1).optional(),
+    });
+    const rawQuery = req.query as Record<string, any>;
+    const normalized = Object.fromEntries(
+      Object.entries(rawQuery || {}).filter(([, v]) => v !== '' && v !== undefined)
+    );
+    const parse = querySchema.safeParse(normalized);
+    if (!parse.success) {
+      return reply.status(400).send({ error: 'Parámetros de timeline inválidos', details: parse.error.format() });
+    }
     return getTimelineEvents({
-      page: query.page ? parseInt(query.page, 10) : 1,
-      limit: query.limit ? parseInt(query.limit, 10) : 20,
-      sort: query.sort === 'desc' ? 'desc' : 'asc',
-      date: query.date,
-      search: query.search,
+      page: parse.data.page ?? 1,
+      limit: parse.data.limit ?? 20,
+      sort: parse.data.sort ?? 'asc',
+      date: parse.data.date,
+      search: parse.data.search,
+      category: parse.data.category,
+      aiClass: parse.data.class,
+      minConfidence: parse.data.minConfidence,
     });
   });
 
@@ -453,11 +498,15 @@ fastify.register(async (protectedRoutes) => {
     const onDayNightChange = (data: any) => {
       try { reply.raw.write(`data: ${JSON.stringify({ type: 'daynight_change', data })}\n\n`); } catch {}
     };
+    const onAiDetection = (event: any) => {
+      try { reply.raw.write(`data: ${JSON.stringify({ type: 'ai_detection', event })}\n\n`); } catch {}
+    };
 
     engine.on('motion-start', onStart);
     engine.on('motion-active', onActive);
     engine.on('motion-end', onEnd);
     dayNightEvents.on('change', onDayNightChange);
+    aiBridgeEvents.on('detection', onAiDetection);
 
     const keepalive = setInterval(() => {
       try {
@@ -471,6 +520,7 @@ fastify.register(async (protectedRoutes) => {
       engine.off('motion-active', onActive);
       engine.off('motion-end', onEnd);
       dayNightEvents.off('change', onDayNightChange);
+      aiBridgeEvents.off('detection', onAiDetection);
     });
 
     return reply;
@@ -611,6 +661,7 @@ export async function startServer() {
   initRecordingsWatcher();
   initRetentionScheduler();
   startMotionEngine();
+  initAiBridge();
   startDayNightPoller();
   initRecorderManager();
 
