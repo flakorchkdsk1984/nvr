@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import os
+import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -189,6 +190,104 @@ def decode_yolox_predictions(
     return rank_detections(detections)
 
 
+def compute_roi_changed_pct(
+    gray_a: np.ndarray,
+    gray_b: np.ndarray,
+    bbox: List[int],
+    pixel_delta_thr: float = 20.0,
+) -> float:
+    """Compute percentage of pixels inside bbox with luminance-normalized absdiff > pixel_delta_thr."""
+    if gray_a.shape != gray_b.shape:
+        return 100.0
+    h, w = gray_a.shape[:2]
+    x1 = max(0, min(w - 1, int(bbox[0])))
+    y1 = max(0, min(h - 1, int(bbox[1])))
+    x2 = max(x1 + 1, min(w, int(bbox[2])))
+    y2 = max(y1 + 1, min(h, int(bbox[3])))
+    roi_a = gray_a[y1:y2, x1:x2].astype(np.float32)
+    roi_b = gray_b[y1:y2, x1:x2].astype(np.float32)
+    if roi_a.size == 0:
+        return 0.0
+    roi_a -= float(roi_a.mean())
+    roi_b -= float(roi_b.mean())
+    return float((np.abs(roi_a - roi_b) > pixel_delta_thr).mean() * 100.0)
+
+
+class StaticVehicleFilter:
+    """Filters stationary parked vehicles when motion was triggered by unrelated foliage/wind."""
+
+    def __init__(self, min_changed_pct: float = 5.0, max_baseline_age_s: float = 30.0) -> None:
+        self.min_changed_pct = float(min_changed_pct)
+        self.max_baseline_age_s = float(max_baseline_age_s)
+        self._last_camera_frame: Dict[str, Tuple[float, np.ndarray]] = {}
+        self._event_seed: Dict[int, Tuple[float, np.ndarray, np.ndarray, List[Dict[str, Any]]]] = {}
+
+    def filter_detections(
+        self,
+        camera_id: str,
+        event_id: Optional[int],
+        current_bgr: np.ndarray,
+        detections: List[Dict[str, Any]],
+        now_s: Optional[float] = None,
+    ) -> Tuple[List[Dict[str, Any]], np.ndarray, int]:
+        now = time.monotonic() if now_s is None else now_s
+        curr_gray = cv2.cvtColor(current_bgr, cv2.COLOR_BGR2GRAY)
+
+        immediate = [d for d in detections if d.get("category") != "vehiculo"]
+        vehicles = [d for d in detections if d.get("category") == "vehiculo"]
+
+        # Choose comparison baseline: same-event first frame if available, else recent camera frame (<= 30s)
+        ref_gray: Optional[np.ndarray] = None
+        seed_entry = self._event_seed.get(event_id) if event_id is not None else None
+        if seed_entry is not None:
+            ref_gray = seed_entry[1]
+        else:
+            cam_entry = self._last_camera_frame.get(camera_id)
+            if cam_entry is not None and (now - cam_entry[0]) <= self.max_baseline_age_s:
+                ref_gray = cam_entry[1]
+
+        suppressed_count = 0
+        kept_vehicles: List[Dict[str, Any]] = []
+        draw_bgr = current_bgr
+
+        if vehicles:
+            if ref_gray is None:
+                # First frame of an isolated event with no fresh baseline: defer vehicle confirmation 1 sample
+                if event_id is not None:
+                    if len(self._event_seed) >= 8:
+                        oldest_id = min(self._event_seed, key=lambda k: self._event_seed[k][0])
+                        self._event_seed.pop(oldest_id, None)
+                    self._event_seed[event_id] = (now, curr_gray, current_bgr.copy(), vehicles)
+                suppressed_count = len(vehicles)
+            else:
+                for det in vehicles:
+                    changed_pct = compute_roi_changed_pct(ref_gray, curr_gray, det["bbox"])
+                    if changed_pct >= self.min_changed_pct:
+                        kept_vehicles.append(det)
+                    else:
+                        suppressed_count += 1
+        elif seed_entry is not None and not immediate:
+            # Fast moving vehicle present at t=0 that exited frame before t=1s
+            _, seed_gray, seed_bgr, seed_vehicles = seed_entry
+            recovered = []
+            for det in seed_vehicles:
+                changed_pct = compute_roi_changed_pct(seed_gray, curr_gray, det["bbox"])
+                if changed_pct >= self.min_changed_pct:
+                    recovered.append(det)
+            if recovered:
+                kept_vehicles = recovered
+                draw_bgr = seed_bgr
+            if event_id is not None:
+                self._event_seed.pop(event_id, None)
+
+        if ref_gray is not None and event_id is not None and vehicles:
+            # Keep original event seed frame fixed during the event window, clear stale events lazily
+            pass
+
+        self._last_camera_frame[camera_id] = (now, curr_gray)
+        return rank_detections(immediate + kept_vehicles), draw_bgr, suppressed_count
+
+
 def draw_detections_on_bgr(image_bgr: np.ndarray, detections: List[Dict[str, Any]]) -> bytes:
     """Draw clean bounding boxes and class/confidence labels without blocking camera top OSD."""
     canvas = image_bgr.copy()
@@ -231,6 +330,8 @@ class YoloxOnnxDetector:
         min_area_ratio: float = 0.004,
         night_conf_offset: float = -0.05,
         nms_iou: float = 0.45,
+        suppress_static_vehicles: bool = True,
+        static_min_changed_pct: float = 5.0,
     ) -> None:
         self.verified_sha256 = verify_file_sha256(model_path, expected_sha256)
         self.input_size = input_size
@@ -240,6 +341,8 @@ class YoloxOnnxDetector:
         self.min_area_ratio = min_area_ratio
         self.night_conf_offset = night_conf_offset
         self.nms_iou = nms_iou
+        self.suppress_static_vehicles = suppress_static_vehicles
+        self.static_filter = StaticVehicleFilter(min_changed_pct=static_min_changed_pct) if suppress_static_vehicles else None
 
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = threads
@@ -250,7 +353,14 @@ class YoloxOnnxDetector:
         self.input_name = self.session.get_inputs()[0].name
         self.grids, self.strides = make_yolox_grids(self.input_size)
 
-    def infer_bgr(self, image_bgr: np.ndarray, day_night: str = "unknown") -> Dict[str, Any]:
+    def infer_bgr(
+        self,
+        image_bgr: np.ndarray,
+        day_night: str = "unknown",
+        camera_id: Optional[str] = None,
+        event_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        cam_id = camera_id or self.camera_id
         orig_h, orig_w = image_bgr.shape[:2]
         padded, scale, dw, dh = letterbox_bgr(image_bgr, self.input_size)
         tensor = np.transpose(padded.astype(np.float32), (2, 0, 1))[None]
@@ -265,7 +375,7 @@ class YoloxOnnxDetector:
             dh=dh,
             orig_w=orig_w,
             orig_h=orig_h,
-            camera_id=self.camera_id,
+            camera_id=cam_id,
             day_night=day_night,
             conf_global=self.conf_global,
             conf_per_class=self.conf_per_class,
@@ -274,13 +384,24 @@ class YoloxOnnxDetector:
             nms_iou=self.nms_iou,
         )
 
+        suppressed_static = 0
+        draw_bgr = image_bgr
+        if self.static_filter is not None:
+            detections, draw_bgr, suppressed_static = self.static_filter.filter_detections(
+                camera_id=cam_id,
+                event_id=event_id,
+                current_bgr=image_bgr,
+                detections=detections,
+            )
+
         annotated_b64: Optional[str] = None
         if detections:
-            jpg_bytes = draw_detections_on_bgr(image_bgr, detections)
+            jpg_bytes = draw_detections_on_bgr(draw_bgr, detections)
             annotated_b64 = base64.b64encode(jpg_bytes).decode("ascii")
 
         return {
             "detections": detections,
             "best": detections[0] if detections else None,
             "annotated_jpeg_b64": annotated_b64,
+            "suppressed_static_count": suppressed_static,
         }
