@@ -3,6 +3,7 @@ import unittest
 import numpy as np
 
 from app.detector import (
+    StaticVehicleFilter,
     compute_effective_threshold,
     decode_yolox_predictions,
     make_yolox_grids,
@@ -81,6 +82,41 @@ class DetectorUnitTests(unittest.TestCase):
             tmp.flush()
             with self.assertRaises(ValueError):
                 verify_file_sha256(tmp.name, "0" * 64)
+
+    def test_static_vehicle_filter_suppresses_parked_car_and_allows_moving_car_and_person(self):
+        flt = StaticVehicleFilter(min_changed_pct=5.0, max_baseline_age_s=30.0)
+        bg = np.full((360, 640, 3), 80, dtype=np.uint8)
+        # Draw a parked car shape at [500, 150, 620, 290]
+        bg[150:290, 500:620] = 180
+
+        car_det = {"class_name": "auto", "category": "vehiculo", "confidence": 0.85, "bbox": [500, 150, 620, 290]}
+        person_det = {"class_name": "persona", "category": "persona", "confidence": 0.78, "bbox": [100, 80, 160, 220]}
+
+        # 1) Frame 0 of event 10 with only parked car -> deferred (0 emitted)
+        dets0, _, supp0 = flt.filter_detections("cam", 10, bg, [car_det], now_s=100.0)
+        self.assertEqual(len(dets0), 0)
+        self.assertEqual(supp0, 1)
+
+        # 2) Frame 1 of event 10 with unchanged parked car + wind elsewhere -> still suppressed
+        wind_frame = bg.copy()
+        wind_frame[200:260, 40:90] = 220  # foliage motion away from parked car
+        dets1, _, supp1 = flt.filter_detections("cam", 10, wind_frame, [car_det], now_s=101.0)
+        self.assertEqual(len(dets1), 0)
+        self.assertEqual(supp1, 1)
+
+        # 3) Person appears on same frame -> person ALWAYS passes immediately while parked car stays suppressed
+        dets2, _, supp2 = flt.filter_detections("cam", 10, wind_frame, [car_det, person_det], now_s=102.0)
+        self.assertEqual([d["class_name"] for d in dets2], ["persona"])
+        self.assertEqual(supp2, 1)
+
+        # 4) Moving car enters street at [200, 100, 340, 200] -> >5% delta, confirmed!
+        moving_frame = wind_frame.copy()
+        moving_frame[100:200, 200:340] = 240
+        moving_frame[120:170, 230:310] = 30
+        moving_car = {"class_name": "auto", "category": "vehiculo", "confidence": 0.82, "bbox": [200, 100, 340, 200]}
+        dets3, _, supp3 = flt.filter_detections("cam", 10, moving_frame, [car_det, moving_car], now_s=103.0)
+        self.assertEqual([d["bbox"] for d in dets3], [[200, 100, 340, 200]])
+        self.assertEqual(supp3, 1)
 
 
 if __name__ == "__main__":

@@ -63,4 +63,6 @@ class AiSettings:
     min_area_ratio: float = float(os.getenv("AI_MIN_AREA_RATIO", "0.004"))
     night_conf_offset: float = float(os.getenv("AI_NIGHT_CONF_OFFSET", "-0.05"))
     nms_iou: float = float(os.getenv("AI_NMS_IOU", "0.45"))
+    suppress_static_vehicles: bool = os.getenv("AI_SUPPRESS_STATIC_VEHICLES", "true").lower() == "true"
+    static_min_changed_pct: float = float(os.getenv("AI_STATIC_MIN_CHANGED_PCT", "5.0"))
     max_upload_bytes: int = int(os.getenv("AI_MAX_IMAGE_BYTES", str(5 * 1024 * 1024)))

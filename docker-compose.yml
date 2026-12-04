@@ -90,6 +90,13 @@ services:
       - nvr_net
       - ai_internal
 
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
   ai-engine:
     build:
       context: ./ai-engine
@@ -111,6 +118,8 @@ services:
       - AI_CONF_PER_CLASS=${AI_CONF_PER_CLASS:-persona:0.42,perro:0.40,gato:0.40,auto:0.50,moto:0.45,bicicleta:0.45}
       - AI_MIN_AREA_RATIO=${AI_MIN_AREA_RATIO:-0.004}
       - AI_NIGHT_CONF_OFFSET=${AI_NIGHT_CONF_OFFSET:--0.05}
+      - AI_SUPPRESS_STATIC_VEHICLES=${AI_SUPPRESS_STATIC_VEHICLES:-true}
+      - AI_STATIC_MIN_CHANGED_PCT=${AI_STATIC_MIN_CHANGED_PCT:-5.0}
     volumes:
       - ./data/ai_models:/app/models
     networks:

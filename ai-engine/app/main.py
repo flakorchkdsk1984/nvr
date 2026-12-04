@@ -45,6 +45,7 @@ class BoundedInferenceWorker:
         self._stop_event = threading.Event()
         self._busy = False
         self.dropped_stale = 0
+        self.suppressed_static_total = 0
         self.total_inferences = 0
         self.total_detections = 0
         self.last_inference_ms: Optional[float] = None
@@ -90,10 +91,16 @@ class BoundedInferenceWorker:
                 if bgr is None:
                     raise ValueError("Invalid JPEG frame")
 
-                result = self._detector.infer_bgr(bgr, day_night=job.day_night)
+                result = self._detector.infer_bgr(
+                    bgr,
+                    day_night=job.day_night,
+                    camera_id=job.camera_id,
+                    event_id=job.event_id,
+                )
                 dt_ms = round((time.perf_counter() - t0) * 1000.0, 2)
                 self.total_inferences += 1
                 self.total_detections += len(result["detections"])
+                self.suppressed_static_total += int(result.get("suppressed_static_count", 0))
                 self.last_inference_ms = dt_ms
                 self._latencies.append(dt_ms)
                 if len(self._latencies) > 30:
@@ -123,6 +130,7 @@ class BoundedInferenceWorker:
             "queue_size": self._queue.qsize(),
             "busy": self._busy,
             "dropped_stale": self.dropped_stale,
+            "suppressed_static_total": self.suppressed_static_total,
             "total_inferences": self.total_inferences,
             "total_detections": self.total_detections,
             "last_inference_ms": self.last_inference_ms,
@@ -152,6 +160,8 @@ def on_startup() -> None:
         min_area_ratio=settings.min_area_ratio,
         night_conf_offset=settings.night_conf_offset,
         nms_iou=settings.nms_iou,
+        suppress_static_vehicles=settings.suppress_static_vehicles,
+        static_min_changed_pct=settings.static_min_changed_pct,
     )
     worker = BoundedInferenceWorker(detector)
     logger.info("AI Engine ready. SHA-256 verified: %s", detector.verified_sha256)

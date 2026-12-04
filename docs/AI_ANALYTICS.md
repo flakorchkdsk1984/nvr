@@ -97,6 +97,7 @@ Variables en `.env` (ver `.env.example`):
 - `AI_CONF_PER_CLASS=persona:0.42,perro:0.40,gato:0.40,auto:0.50,moto:0.45,bicicleta:0.45`: Umbral fino por clase.
 - `AI_NIGHT_CONF_OFFSET=-0.05`: Ajuste automático cuando el NVR infiere modo `night` (IR B&W), compensando menor contraste nocturno (acotado entre `0.25` y `0.90`).
 - `AI_MIN_AREA_RATIO=0.004`: Descarta cajas menores al 0.4% del área del frame para evitar ruido lejano.
+- `AI_SUPPRESS_STATIC_VEHICLES=true` / `AI_STATIC_MIN_CHANGED_PCT=5.0`: Compara cada `vehiculo` detectado contra el frame inicial del evento (o frame previo `<= 30s`) normalizado en brillo; si `< 5.0%` de píxeles dentro del ROI cambió, se descarta como objeto estacionado para evitar falsos eventos por viento o ramas (mientras `persona` y `animal` pasan siempre de inmediato).
 - `AI_SAMPLE_FPS=1` / `AI_POSTROLL_S=4`: Frecuencia de muestreo durante movimiento. Si el equipo estuviera cargado, bajar `AI_SAMPLE_FPS` a `0.5` (1 frame cada 2s).
 - `AI_CLASS_COOLDOWN_S=8`: Cooldown por clase para evitar saturación, con **prioridad `persona > animal > vehiculo`** (una persona siempre actualiza inmediatamente aunque haya un auto estacionado en la escena).
 
