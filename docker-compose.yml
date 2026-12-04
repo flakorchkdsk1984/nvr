@@ -62,6 +62,16 @@ services:
       - PREROLL_S=10                 # Buffer de pre-grabación en segundos
       - POSTROLL_S=15                # Grabación extendida post-movimiento
 
+      # ========================================================================
+      # 5. ANALÍTICA IA (Servicio aislado ai-engine)
+      # ========================================================================
+      - AI_ENABLED=${AI_ENABLED:-true}
+      - AI_ENGINE_URL=${AI_ENGINE_URL:-http://ai-engine:8090}
+      - AI_ENGINE_TOKEN=${AI_ENGINE_TOKEN:-}
+      - AI_SAMPLE_FPS=${AI_SAMPLE_FPS:-1}
+      - AI_POSTROLL_S=${AI_POSTROLL_S:-4}
+      - AI_CLASS_COOLDOWN_S=${AI_CLASS_COOLDOWN_S:-8}
+
     volumes:
       # ========================================================================
       # 4. LUGAR DONDE GUARDAR LAS GRABACIONES EN TU DISCO DURO (HOST)
@@ -75,3 +85,46 @@ services:
       - ./recordings:/app/recordings
       - ./data:/app/data
       - ./cache:/app/cache
+
+    networks:
+      - nvr_net
+      - ai_internal
+
+  ai-engine:
+    build:
+      context: ./ai-engine
+      dockerfile: Dockerfile
+    container_name: c2l_ai_engine
+    restart: unless-stopped
+    cpus: 1.5
+    mem_limit: 512m
+    environment:
+      - AI_PORT=8090
+      - AI_ENGINE_TOKEN=${AI_ENGINE_TOKEN:-}
+      - AI_CAMERA_ID=${AI_CAMERA_ID:-c2l-y-a}
+      - AI_MODEL_NAME=${AI_MODEL_NAME:-yolox-tiny}
+      - AI_MODEL_VERSION=${AI_MODEL_VERSION:-0.1.1rc0}
+      - AI_MODEL_LICENSE=${AI_MODEL_LICENSE:-Apache-2.0}
+      - AI_MODEL_SHA256=${AI_MODEL_SHA256:-427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7}
+      - AI_ORT_THREADS=${AI_ORT_THREADS:-2}
+      - AI_CONF_GLOBAL=${AI_CONF_GLOBAL:-0.45}
+      - AI_CONF_PER_CLASS=${AI_CONF_PER_CLASS:-persona:0.42,perro:0.40,gato:0.40,auto:0.50,moto:0.45,bicicleta:0.45}
+      - AI_MIN_AREA_RATIO=${AI_MIN_AREA_RATIO:-0.004}
+      - AI_NIGHT_CONF_OFFSET=${AI_NIGHT_CONF_OFFSET:--0.05}
+    volumes:
+      - ./data/ai_models:/app/models
+    networks:
+      - ai_internal
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/health"]
+      interval: 20s
+      timeout: 4s
+      retries: 3
+      start_period: 15s
+
+networks:
+  nvr_net:
+    driver: bridge
+  ai_internal:
+    driver: bridge
+    internal: true
