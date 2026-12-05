@@ -209,9 +209,29 @@ export function computeIoU(
   return union > 0 ? inter / union : 0;
 }
 
+export function computeEffectiveBoxTtlMs(
+  baseTtlMs: number,
+  realFps: number,
+  effectiveFps: number
+): number {
+  const fps = realFps > 0 ? realFps : (effectiveFps > 0 ? effectiveFps : 2);
+  return Math.max(baseTtlMs, Math.min(2000, Math.round(2200 / Math.max(0.8, fps))));
+}
+
+function normalizedCenterDistance(
+  a: [number, number, number, number],
+  b: [number, number, number, number]
+): number {
+  const ax = (a[0] + a[2]) / 2;
+  const ay = (a[1] + a[3]) / 2;
+  const bx = (b[0] + b[2]) / 2;
+  const by = (b[1] + b[3]) / 2;
+  return Math.hypot(ax - bx, ay - by);
+}
+
 /**
- * Lightweight IoU tracker with smooth interpolation + strict TTL expiration so boxes
- * don't flicker at 3-4 fps and never freeze indefinitely when frames stop.
+ * Lightweight IoU + center-distance tracker with smooth interpolation + strict TTL expiration
+ * so moving people track smoothly at 2-4 fps and never freeze indefinitely when frames stop.
  */
 export class LiveDetectionTracker {
   private nextId = 1;
@@ -244,15 +264,19 @@ export class LiveDetectionTracker {
 
     for (const det of detections) {
       let bestTrack: TrackedOverlayBox | null = null;
-      let bestIoU = 0.25; // Minimum IoU threshold to smooth same object
+      let bestScore = 0;
 
       for (const track of this.tracks) {
         if (usedTrackIds.has(track.id)) continue;
         if (track.class !== det.class || track.static !== det.static) continue;
         const iou = computeIoU(track.targetBbox, det.bbox_norm);
-        if (iou >= bestIoU) {
-          bestIoU = iou;
-          bestTrack = track;
+        const dist = normalizedCenterDistance(track.targetBbox, det.bbox_norm);
+        if (iou >= 0.15 || dist <= 0.18) {
+          const score = iou > 0 ? iou + (1 - dist) * 0.25 : (1 - dist) * 0.25;
+          if (score > bestScore) {
+            bestScore = score;
+            bestTrack = track;
+          }
         }
       }
 
@@ -328,7 +352,7 @@ export class LiveDetectionTracker {
   private interpolateBbox(
     track: TrackedOverlayBox,
     nowMs: number,
-    durationMs: number = 140
+    durationMs: number = 220
   ): [number, number, number, number] {
     const elapsed = Math.max(0, nowMs - track.transitionStartMs);
     const rawT = Math.min(1, elapsed / durationMs);
@@ -379,7 +403,9 @@ export function renderLiveDetectionsOnCanvas(
     ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
 
     const confPct = Math.round(box.confidence * 100);
-    const labelText = box.static ? `${box.class} ${confPct}% (estático)` : `${box.class} ${confPct}%`;
+    const labelText = box.static
+      ? `IA · ${box.class} ${confPct}% (estático)`
+      : `IA · ${box.class} ${confPct}%`;
     const metrics = ctx.measureText(labelText);
     const pillW = Math.ceil(metrics.width + 10);
     const pillH = 19;

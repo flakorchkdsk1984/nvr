@@ -26,6 +26,7 @@ import {
 } from './models/nvr.models';
 import {
   LiveDetectionTracker,
+  computeEffectiveBoxTtlMs,
   computeRenderedMediaRect,
   renderLiveDetectionsOnCanvas,
   validateLiveAiFramePayload,
@@ -119,6 +120,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
   liveAiDelayMs = signal<number>(350);
   liveAiState = signal<LiveOverlayState>('idle');
   liveAiRealFps = signal<number>(0);
+  liveAiErrorReason = signal<string | null>(null);
   liveAiCounts = signal<{ persona: number; animal: number; vehiculo: number; staticCount: number }>({
     persona: 0,
     animal: 0,
@@ -126,6 +128,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
     staticCount: 0,
   });
   private liveAiBoxTtlMs = 750;
+  private liveAiEffectiveFps = 4;
   private liveAiViewerId = `v_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
   private liveAiEventSource?: EventSource;
   private liveAiHeartbeatTimer: any = null;
@@ -717,6 +720,9 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
             if (statusMsg.config?.boxTtlMs && statusMsg.config.boxTtlMs >= 200) {
               this.liveAiBoxTtlMs = statusMsg.config.boxTtlMs;
             }
+            if (statusMsg.effective_fps) {
+              this.liveAiEffectiveFps = statusMsg.effective_fps;
+            }
             if (
               statusMsg.config?.defaultDelayMs !== undefined &&
               typeof localStorage !== 'undefined' &&
@@ -724,10 +730,15 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
             ) {
               this.ngZone.run(() => this.liveAiDelayMs.set(statusMsg.config!.defaultDelayMs));
             }
-            if (this.liveAiState() !== statusMsg.status || this.liveAiRealFps() !== (statusMsg.real_fps || 0)) {
+            if (
+              this.liveAiState() !== statusMsg.status ||
+              this.liveAiRealFps() !== (statusMsg.real_fps || 0) ||
+              this.liveAiErrorReason() !== (statusMsg.lastError || null)
+            ) {
               this.ngZone.run(() => {
                 this.liveAiState.set(statusMsg.status);
                 this.liveAiRealFps.set(statusMsg.real_fps || 0);
+                this.liveAiErrorReason.set(statusMsg.lastError || null);
               });
             }
             return;
@@ -735,6 +746,10 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
 
           const frameMsg = validateLiveAiFramePayload(parsed);
           if (!frameMsg) return;
+
+          if (frameMsg.effective_fps) {
+            this.liveAiEffectiveFps = frameMsg.effective_fps;
+          }
 
           const effectiveDelay =
             this.streamMode() === 'hls'
@@ -745,10 +760,15 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
 
           this.liveAiTracker.enqueueFrame(frameMsg, performance.now(), effectiveDelay);
 
-          if (this.liveAiState() !== frameMsg.status || this.liveAiRealFps() !== frameMsg.real_fps) {
+          if (
+            this.liveAiState() !== frameMsg.status ||
+            this.liveAiRealFps() !== frameMsg.real_fps ||
+            this.liveAiErrorReason() !== null
+          ) {
             this.ngZone.run(() => {
               this.liveAiState.set(frameMsg.status);
               this.liveAiRealFps.set(frameMsg.real_fps);
+              this.liveAiErrorReason.set(null);
             });
           }
         } catch {}
@@ -780,8 +800,13 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
           this.liveAiRafId = null;
           return;
         }
-        this.liveAiTracker.flushDueFrames(nowMs, this.liveAiBoxTtlMs);
-        this.renderLiveAiOverlayFrame(nowMs);
+        const effTtl = computeEffectiveBoxTtlMs(
+          this.liveAiBoxTtlMs,
+          this.liveAiRealFps(),
+          this.liveAiEffectiveFps
+        );
+        this.liveAiTracker.flushDueFrames(nowMs, effTtl);
+        this.renderLiveAiOverlayFrame(nowMs, effTtl);
         this.liveAiRafId = requestAnimationFrame(drawTick);
       };
       this.liveAiRafId = requestAnimationFrame(drawTick);
@@ -813,6 +838,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
     this.clearLiveAiCanvas();
     this.liveAiState.set('idle');
     this.liveAiRealFps.set(0);
+    this.liveAiErrorReason.set(null);
     this.liveAiCounts.set({ persona: 0, animal: 0, vehiculo: 0, staticCount: 0 });
   }
 
@@ -842,7 +868,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
     }
   }
 
-  private renderLiveAiOverlayFrame(nowMs: number) {
+  private renderLiveAiOverlayFrame(nowMs: number, effectiveTtlMs: number) {
     const wrapper = this.livePlayerWrapperRef?.nativeElement;
     const canvas = this.liveAiCanvasRef?.nativeElement;
     if (!wrapper || !canvas) return;
@@ -875,7 +901,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
     }
 
     const mediaRect = computeRenderedMediaRect(cssW, cssH, mediaW, mediaH, this.videoFitMode());
-    const boxes = this.liveAiTracker.getRenderableBoxes(nowMs, this.liveAiBoxTtlMs, this.liveAiShowStatic());
+    const boxes = this.liveAiTracker.getRenderableBoxes(nowMs, effectiveTtlMs, this.liveAiShowStatic());
     renderLiveDetectionsOnCanvas(ctx, cssW, cssH, dpr, mediaRect, boxes);
 
     let persona = 0;

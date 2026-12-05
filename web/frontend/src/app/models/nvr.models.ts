@@ -1,5 +1,6 @@
 export interface HealthStatus {
   status: 'ok' | 'degraded' | 'error';
+  build?: string;
   timestamp: string;
   camera: {
     online: boolean;

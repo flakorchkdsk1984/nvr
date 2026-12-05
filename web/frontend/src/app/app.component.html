@@ -363,11 +363,11 @@
               <div class="live-ai-bar-group">
                 <span class="ai-status-pill" [class.ok]="liveAiState() === 'live_active'" [class.loading]="liveAiState() === 'live_loading'" [class.error]="liveAiState() === 'ai_unavailable'">
                   @if (liveAiState() === 'live_loading') {
-                    ⏳ Sincronizando stream IA (~9s)...
+                    ⏳ Iniciando IA en vivo (snapshot inicial -> RTSP)...
                   } @else if (liveAiState() === 'ai_unavailable') {
-                    ⚠️ IA no disponible (video y grabación activos)
+                    ⚠️ IA no disponible{{ liveAiErrorReason() ? ': ' + liveAiErrorReason() : '' }} (video y grabación activos)
                   } @else {
-                    ✅ Detección en vivo ({{ liveAiRealFps().toFixed(1) }} fps)
+                    ✅ Detección IA activa ({{ liveAiRealFps().toFixed(1) }} fps)
                   }
                 </span>
                 <label class="ai-static-toggle">
@@ -449,13 +449,6 @@
               [style.transition]="isPanning ? 'none' : 'transform 0.15s ease-out'"
             ></canvas>
 
-            <!-- Bottom-Left Safe Motion Alert (Never blocks top OSD: name & timestamp) -->
-            @if (nvr.motionActive()) {
-              <div class="video-overlay-motion-alert pulse-red">
-                🚨 MOVIMIENTO ({{ nvr.motionScore().toFixed(1) }}%)
-              </div>
-            }
-
             <!-- Optional HUD on Video (Controlled by toggle, semi-transparent, pointer-events none) -->
             @if (showOverlayIndicators()) {
               <div class="video-overlay-hud-corner">
@@ -506,8 +499,9 @@
                 </span>
               }
               @if (nvr.motionActive()) {
-                <span class="status-item motion-badge">🚨 Movimiento ({{ nvr.motionScore().toFixed(1) }}%)</span>
+                <span class="status-item motion-badge">🚨 Sensor mov. ({{ nvr.motionScore().toFixed(1) }}%)</span>
               }
+              <span class="status-item mode-tag" title="Versión compilada del sistema">{{ nvr.health()?.build || 'v1.3.0-live' }}</span>
             </div>
           </div>
         </section>
