@@ -179,6 +179,23 @@ class DetectorUnitTests(unittest.TestCase):
         self.assertEqual(supp_parked, 1)
         self.assertTrue(st_parked[0]["static"])
 
+    def test_fast_moving_car_recovers_even_when_parked_car_remains_in_frame(self):
+        flt = StaticVehicleFilter(min_changed_pct=5.0, max_baseline_age_s=30.0)
+        frame0 = np.full((360, 640, 3), 60, dtype=np.uint8)
+        frame0[180:290, 520:630] = 170  # parked car
+        frame0[40:110, 480:560] = 230   # fast street car body at t=0
+        frame0[50:80, 495:545] = 30     # windshield / contrast on moving car
+        parked = {"class_name": "auto", "category": "vehiculo", "confidence": 0.70, "bbox": [520, 180, 630, 290]}
+        street = {"class_name": "auto", "category": "vehiculo", "confidence": 0.54, "bbox": [480, 40, 560, 110]}
+
+        act0, _, _, _ = flt.filter_detections_detailed("evtcam", 99, frame0, [parked, street], now_s=1.0)
+        self.assertEqual(len(act0), 0)
+
+        frame1 = np.full((360, 640, 3), 60, dtype=np.uint8)
+        frame1[180:290, 520:630] = 170  # only parked car remains at t=1s
+        act1, _, _, _ = flt.filter_detections_detailed("evtcam", 99, frame1, [parked], now_s=2.0)
+        self.assertEqual([d["bbox"] for d in act1], [[480, 40, 560, 110]])
+
 
 if __name__ == "__main__":
     unittest.main()

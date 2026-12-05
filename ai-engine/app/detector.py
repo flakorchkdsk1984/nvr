@@ -354,11 +354,16 @@ class StaticVehicleFilter:
                     else:
                         suppressed_count += 1
                         suppressed_vehicles.append({**det, "static": True})
-        elif seed_entry is not None and not immediate:
-            # Fast moving vehicle present at t=0 that exited frame before t=1s
+
+        if seed_entry is not None and ref_gray is not None and not kept_vehicles and not immediate:
+            # Recover fast-moving vehicle present at t=0 that drove out before t=1s, even if a parked car stays in frame
             _, seed_gray, seed_bgr, seed_vehicles = seed_entry
+            suppressed_norms = [self._norm_box(s, img_w, img_h) for s in suppressed_vehicles]
             recovered = []
             for det in seed_vehicles:
+                det_norm = self._norm_box(det, img_w, img_h)
+                if any(_compute_iou_box(det_norm, sn) >= 0.70 for sn in suppressed_norms):
+                    continue
                 changed_pct = compute_roi_changed_pct(seed_gray, curr_gray, det["bbox"])
                 if changed_pct >= self.min_changed_pct:
                     recovered.append({**det, "static": False})
