@@ -118,6 +118,24 @@ class DetectorUnitTests(unittest.TestCase):
         self.assertEqual([d["bbox"] for d in dets3], [[200, 100, 340, 200]])
         self.assertEqual(supp3, 1)
 
+    def test_static_vehicle_filter_detailed_exposes_static_flag_at_4fps(self):
+        flt = StaticVehicleFilter(min_changed_pct=5.0, max_baseline_age_s=30.0, min_baseline_step_s=0.85)
+        bg = np.full((360, 640, 3), 80, dtype=np.uint8)
+        bg[150:290, 500:620] = 180
+        car_det = {"class_name": "auto", "category": "vehiculo", "confidence": 0.85, "bbox": [500, 150, 620, 290]}
+
+        # Live stream (event_id=None) at 250ms cadence: baseline stays pinned >=0.85s so parked stays static
+        active0, _, supp0, static0 = flt.filter_detections_detailed("live", None, bg, [car_det], now_s=10.00)
+        self.assertEqual(len(active0), 0)
+        self.assertEqual(supp0, 1)
+        self.assertEqual(len(static0), 1)
+        self.assertTrue(static0[0]["static"])
+
+        active1, _, supp1, static1 = flt.filter_detections_detailed("live", None, bg, [car_det], now_s=10.25)
+        self.assertEqual(len(active1), 0)
+        self.assertEqual(supp1, 1)
+        self.assertTrue(static1[0]["static"])
+
 
 if __name__ == "__main__":
     unittest.main()
