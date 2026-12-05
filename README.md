@@ -304,8 +304,9 @@ El NVR incluye **3 modos de grabación** intercambiables en caliente desde el pa
 
 El NVR incorpora clasificación local de eventos en **persona**, **animal** (`perro`, `gato`) y **vehículo** (`auto`, `moto`, `bicicleta`) usando **YOLOX-Tiny ONNX (`Apache-2.0`)**:
 - Corre aislado en el contenedor `c2l_ai_engine` (Python 3.11 + OpenCV + ONNX Runtime CPU, red interna `ai_internal` sin puertos expuestos al host ni salida a internet).
-- Se activa únicamente cuando `SoftwareMotionSource` detecta movimiento (con post-roll corto configurable), manteniendo consumo **0%** en reposo.
-- Si `ai-engine` se detiene, el NVR sigue grabando y detectando movimiento con normalidad.
+- **Modo eventos:** Se activa únicamente cuando `SoftwareMotionSource` detecta movimiento (con post-roll corto configurable), manteniendo consumo extra **0%** en reposo.
+- **Overlay en vivo bajo demanda (`v1.3.0`):** Interruptor **"🤖 IA en vivo"** en el reproductor web (apagado por defecto, con heartbeat y auto-apagado). Dibuja cajas normalizadas y alineadas en canvas HTML5 (`persona`, `animal`, `vehiculo`) sobre `rtsp://127.0.0.1:8554/c2l_sd` (`4 fps` por defecto con autodegradación, retardo ajustable y protección del OSD superior).
+- Si `ai-engine` se detiene, el NVR sigue grabando, mostrando video en vivo y detectando movimiento con normalidad.
 - Documentación completa: [docs/AI_ANALYTICS.md](docs/AI_ANALYTICS.md) y [docs/LICENSES.md](docs/LICENSES.md).
 
 ---

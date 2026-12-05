@@ -4,6 +4,7 @@ import {
   OnDestroy,
   AfterViewInit,
   HostListener,
+  NgZone,
   inject,
   signal,
   ElementRef,
@@ -21,7 +22,16 @@ import {
   TimelineItem,
   TimelinePagination,
   EventRecordingMatch,
+  LiveOverlayState,
 } from './models/nvr.models';
+import {
+  LiveDetectionTracker,
+  computeEffectiveBoxTtlMs,
+  computeRenderedMediaRect,
+  renderLiveDetectionsOnCanvas,
+  validateLiveAiFramePayload,
+  validateLiveAiStatusPayload,
+} from './utils/live-overlay.utils';
 
 @Component({
   selector: 'app-root',
@@ -32,6 +42,7 @@ import {
 })
 export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
   public nvr = inject(NvrService);
+  private ngZone = inject(NgZone);
   public readonly Math = Math;
 
   // Tab navigation
@@ -87,6 +98,9 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
   showLayoutBar = signal<boolean>(false);
 
   @ViewChild('liveVideo') liveVideoRef?: ElementRef<HTMLVideoElement>;
+  @ViewChild('liveSnapshotImg') liveSnapshotImgRef?: ElementRef<HTMLImageElement>;
+  @ViewChild('livePlayerWrapper') livePlayerWrapperRef?: ElementRef<HTMLDivElement>;
+  @ViewChild('liveAiCanvas') liveAiCanvasRef?: ElementRef<HTMLCanvasElement>;
   private liveWs?: WebSocket;
   private mediaSource?: MediaSource;
   private sourceBuffer?: SourceBuffer;
@@ -95,6 +109,35 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
   private hlsInstance?: Hls;
   private snapshotInterval: any = null;
   private isDestroyed = false;
+
+  // Live AI Overlay state & off-zone render loop
+  liveAiEnabled = signal<boolean>(
+    typeof localStorage !== 'undefined' && localStorage.getItem('nvr_live_ai_enabled') === 'true'
+  );
+  liveAiShowStatic = signal<boolean>(
+    typeof localStorage !== 'undefined' && localStorage.getItem('nvr_live_ai_show_static') === 'true'
+  );
+  liveAiDelayMs = signal<number>(350);
+  liveAiState = signal<LiveOverlayState>('idle');
+  liveAiRealFps = signal<number>(0);
+  liveAiErrorReason = signal<string | null>(null);
+  liveAiCounts = signal<{ persona: number; animal: number; vehiculo: number; staticCount: number }>({
+    persona: 0,
+    animal: 0,
+    vehiculo: 0,
+    staticCount: 0,
+  });
+  private liveAiBoxTtlMs = 750;
+  private liveAiEffectiveFps = 4;
+  private liveAiViewerId = `v_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+  private liveAiEventSource?: EventSource;
+  private liveAiHeartbeatTimer: any = null;
+  private liveAiRafId: number | null = null;
+  private liveAiResizeObserver?: ResizeObserver;
+  private liveAiTracker = new LiveDetectionTracker();
+  private lastDrawnCssW = 0;
+  private lastDrawnCssH = 0;
+  private lastDrawnDpr = 0;
 
   // System Config (Camera IP, Recordings dir, etc.)
   configCameraHost = '192.168.1.40';
@@ -220,6 +263,13 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
       if (storedFit === 'contain' || storedFit === 'cover') {
         this.videoFitMode.set(storedFit);
       }
+      const storedAiDelay = localStorage.getItem('nvr_live_ai_delay_ms');
+      if (storedAiDelay !== null) {
+        const d = parseInt(storedAiDelay, 10);
+        if (!isNaN(d) && d >= 0 && d <= 1500) {
+          this.liveAiDelayMs.set(d);
+        }
+      }
     } catch {}
 
     this.manualElapsedInterval = setInterval(() => {
@@ -272,7 +322,13 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
     }
     this.stopHealthPolling();
     this.stopHolding();
+    this.stopLiveAiOverlay();
     this.destroyLiveStream();
+  }
+
+  @HostListener('window:beforeunload')
+  onBeforeUnload() {
+    this.stopLiveAiOverlay();
   }
 
   startHealthPolling() {
@@ -320,6 +376,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
       this.cleanupMotionStream();
       this.cleanupMotionStream = undefined;
     }
+    this.stopLiveAiOverlay();
     this.destroyLiveStream();
     this.nvr.logout().subscribe(() => {
       this.stopHealthPolling();
@@ -329,6 +386,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
   // Navigation & Tabs
   selectTab(tab: 'live' | 'recordings' | 'events' | 'system') {
     if (this.activeTab() === 'live' && tab !== 'live') {
+      this.stopLiveAiOverlay();
       this.destroyLiveStream();
     }
     this.activeTab.set(tab);
@@ -598,6 +656,279 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
       this.startHlsPlayer(stream);
     } else if (mode === 'snapshot') {
       this.startSnapshotLoop();
+    }
+    if (this.liveAiEnabled()) {
+      setTimeout(() => this.startLiveAiOverlay(), 50);
+    }
+  }
+
+  // =========================================================================
+  // Live AI Overlay Controls, Heartbeat & Canvas Rendering
+  // =========================================================================
+
+  toggleLiveAi() {
+    const next = !this.liveAiEnabled();
+    this.liveAiEnabled.set(next);
+    try {
+      localStorage.setItem('nvr_live_ai_enabled', String(next));
+    } catch {}
+    if (next) {
+      this.startLiveAiOverlay();
+    } else {
+      this.stopLiveAiOverlay();
+    }
+  }
+
+  toggleLiveAiStatic() {
+    const next = !this.liveAiShowStatic();
+    this.liveAiShowStatic.set(next);
+    try {
+      localStorage.setItem('nvr_live_ai_show_static', String(next));
+    } catch {}
+  }
+
+  onLiveAiDelayInput(event: Event) {
+    const val = parseInt((event.target as HTMLInputElement).value, 10);
+    if (!isNaN(val)) {
+      const clamped = Math.max(0, Math.min(1500, val));
+      this.liveAiDelayMs.set(clamped);
+      try {
+        localStorage.setItem('nvr_live_ai_delay_ms', String(clamped));
+      } catch {}
+    }
+  }
+
+  startLiveAiOverlay() {
+    if (!this.liveAiEnabled() || this.activeTab() !== 'live' || !this.nvr.currentUser() || this.isDestroyed) {
+      return;
+    }
+    if (this.liveAiEventSource) return;
+
+    this.liveAiState.set('live_loading');
+    this.liveAiTracker.clear();
+
+    this.ngZone.runOutsideAngular(() => {
+      const url = `/api/ai/live/stream?viewerId=${encodeURIComponent(this.liveAiViewerId)}`;
+      const es = new EventSource(url);
+      this.liveAiEventSource = es;
+
+      es.onmessage = (evt) => {
+        try {
+          const parsed = JSON.parse(evt.data);
+          const statusMsg = validateLiveAiStatusPayload(parsed);
+          if (statusMsg) {
+            if (statusMsg.config?.boxTtlMs && statusMsg.config.boxTtlMs >= 200) {
+              this.liveAiBoxTtlMs = statusMsg.config.boxTtlMs;
+            }
+            if (statusMsg.effective_fps) {
+              this.liveAiEffectiveFps = statusMsg.effective_fps;
+            }
+            if (
+              statusMsg.config?.defaultDelayMs !== undefined &&
+              typeof localStorage !== 'undefined' &&
+              localStorage.getItem('nvr_live_ai_delay_ms') === null
+            ) {
+              this.ngZone.run(() => this.liveAiDelayMs.set(statusMsg.config!.defaultDelayMs));
+            }
+            if (
+              this.liveAiState() !== statusMsg.status ||
+              this.liveAiRealFps() !== (statusMsg.real_fps || 0) ||
+              this.liveAiErrorReason() !== (statusMsg.lastError || null)
+            ) {
+              this.ngZone.run(() => {
+                this.liveAiState.set(statusMsg.status);
+                this.liveAiRealFps.set(statusMsg.real_fps || 0);
+                this.liveAiErrorReason.set(statusMsg.lastError || null);
+              });
+            }
+            return;
+          }
+
+          const frameMsg = validateLiveAiFramePayload(parsed);
+          if (!frameMsg) return;
+
+          if (frameMsg.effective_fps) {
+            this.liveAiEffectiveFps = frameMsg.effective_fps;
+          }
+
+          const effectiveDelay =
+            this.streamMode() === 'hls'
+              ? Math.max(this.liveAiDelayMs(), 1500)
+              : this.streamMode() === 'snapshot'
+                ? 0
+                : this.liveAiDelayMs();
+
+          this.liveAiTracker.enqueueFrame(frameMsg, performance.now(), effectiveDelay);
+
+          if (
+            this.liveAiState() !== frameMsg.status ||
+            this.liveAiRealFps() !== frameMsg.real_fps ||
+            this.liveAiErrorReason() !== null
+          ) {
+            this.ngZone.run(() => {
+              this.liveAiState.set(frameMsg.status);
+              this.liveAiRealFps.set(frameMsg.real_fps);
+              this.liveAiErrorReason.set(null);
+            });
+          }
+        } catch {}
+      };
+
+      es.onerror = () => {
+        if (this.liveAiEnabled() && this.liveAiState() !== 'ai_unavailable') {
+          this.ngZone.run(() => this.liveAiState.set('ai_unavailable'));
+        }
+      };
+
+      this.liveAiHeartbeatTimer = setInterval(() => {
+        if (this.liveAiEnabled() && !this.isDestroyed) {
+          this.nvr.sendLiveAiHeartbeat(this.liveAiViewerId).subscribe({ error: () => {} });
+        }
+      }, 10000);
+
+      const wrapperEl = this.livePlayerWrapperRef?.nativeElement;
+      if (wrapperEl && typeof ResizeObserver !== 'undefined') {
+        this.liveAiResizeObserver = new ResizeObserver(() => {
+          this.syncLiveAiCanvasSize();
+        });
+        this.liveAiResizeObserver.observe(wrapperEl);
+      }
+      this.syncLiveAiCanvasSize();
+
+      const drawTick = (nowMs: number) => {
+        if (!this.liveAiEnabled() || this.isDestroyed) {
+          this.liveAiRafId = null;
+          return;
+        }
+        const effTtl = computeEffectiveBoxTtlMs(
+          this.liveAiBoxTtlMs,
+          this.liveAiRealFps(),
+          this.liveAiEffectiveFps
+        );
+        this.liveAiTracker.flushDueFrames(nowMs, effTtl);
+        this.renderLiveAiOverlayFrame(nowMs, effTtl);
+        this.liveAiRafId = requestAnimationFrame(drawTick);
+      };
+      this.liveAiRafId = requestAnimationFrame(drawTick);
+    });
+  }
+
+  stopLiveAiOverlay() {
+    const hadSession = Boolean(this.liveAiEventSource || this.liveAiHeartbeatTimer);
+    if (this.liveAiRafId !== null) {
+      cancelAnimationFrame(this.liveAiRafId);
+      this.liveAiRafId = null;
+    }
+    if (this.liveAiResizeObserver) {
+      this.liveAiResizeObserver.disconnect();
+      this.liveAiResizeObserver = undefined;
+    }
+    if (this.liveAiHeartbeatTimer) {
+      clearInterval(this.liveAiHeartbeatTimer);
+      this.liveAiHeartbeatTimer = null;
+    }
+    if (this.liveAiEventSource) {
+      this.liveAiEventSource.close();
+      this.liveAiEventSource = undefined;
+    }
+    if (hadSession) {
+      this.nvr.stopLiveAiViewer(this.liveAiViewerId);
+    }
+    this.liveAiTracker.clear();
+    this.clearLiveAiCanvas();
+    this.liveAiState.set('idle');
+    this.liveAiRealFps.set(0);
+    this.liveAiErrorReason.set(null);
+    this.liveAiCounts.set({ persona: 0, animal: 0, vehiculo: 0, staticCount: 0 });
+  }
+
+  private syncLiveAiCanvasSize() {
+    const wrapper = this.livePlayerWrapperRef?.nativeElement;
+    const canvas = this.liveAiCanvasRef?.nativeElement;
+    if (!wrapper || !canvas) return;
+    const cssW = wrapper.clientWidth;
+    const cssH = wrapper.clientHeight;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (cssW !== this.lastDrawnCssW || cssH !== this.lastDrawnCssH || dpr !== this.lastDrawnDpr) {
+      canvas.width = Math.max(1, Math.round(cssW * dpr));
+      canvas.height = Math.max(1, Math.round(cssH * dpr));
+      this.lastDrawnCssW = cssW;
+      this.lastDrawnCssH = cssH;
+      this.lastDrawnDpr = dpr;
+    }
+  }
+
+  private clearLiveAiCanvas() {
+    const canvas = this.liveAiCanvasRef?.nativeElement;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  }
+
+  private renderLiveAiOverlayFrame(nowMs: number, effectiveTtlMs: number) {
+    const wrapper = this.livePlayerWrapperRef?.nativeElement;
+    const canvas = this.liveAiCanvasRef?.nativeElement;
+    if (!wrapper || !canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    this.syncLiveAiCanvasSize();
+    const cssW = wrapper.clientWidth;
+    const cssH = wrapper.clientHeight;
+    const dpr = this.lastDrawnDpr || 1;
+
+    let mediaW = 0;
+    let mediaH = 0;
+    if (this.streamMode() === 'snapshot') {
+      const img = this.liveSnapshotImgRef?.nativeElement;
+      if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        mediaW = img.naturalWidth;
+        mediaH = img.naturalHeight;
+      }
+    } else {
+      const vid = this.liveVideoRef?.nativeElement;
+      if (vid && vid.videoWidth > 0 && vid.videoHeight > 0) {
+        mediaW = vid.videoWidth;
+        mediaH = vid.videoHeight;
+      }
+    }
+    if (mediaW <= 0 || mediaH <= 0) {
+      mediaW = this.selectedStream() === 'c2l_hd' ? 1280 : 640;
+      mediaH = this.selectedStream() === 'c2l_hd' ? 720 : 360;
+    }
+
+    const mediaRect = computeRenderedMediaRect(cssW, cssH, mediaW, mediaH, this.videoFitMode());
+    const boxes = this.liveAiTracker.getRenderableBoxes(nowMs, effectiveTtlMs, this.liveAiShowStatic());
+    renderLiveDetectionsOnCanvas(ctx, cssW, cssH, dpr, mediaRect, boxes);
+
+    let persona = 0;
+    let animal = 0;
+    let vehiculo = 0;
+    let staticCount = 0;
+    for (const b of boxes) {
+      if (b.static) {
+        staticCount++;
+      } else if (b.category === 'persona') {
+        persona++;
+      } else if (b.category === 'animal') {
+        animal++;
+      } else if (b.category === 'vehiculo') {
+        vehiculo++;
+      }
+    }
+    const prev = this.liveAiCounts();
+    if (
+      prev.persona !== persona ||
+      prev.animal !== animal ||
+      prev.vehiculo !== vehiculo ||
+      prev.staticCount !== staticCount
+    ) {
+      this.ngZone.run(() => {
+        this.liveAiCounts.set({ persona, animal, vehiculo, staticCount });
+      });
     }
   }
 

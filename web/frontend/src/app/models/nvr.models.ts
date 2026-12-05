@@ -1,5 +1,6 @@
 export interface HealthStatus {
   status: 'ok' | 'degraded' | 'error';
+  build?: string;
   timestamp: string;
   camera: {
     online: boolean;
@@ -116,6 +117,48 @@ export interface MotionEvent {
   ai_snapshot_path?: string | null;
 }
 
+export type LiveOverlayState = 'idle' | 'live_loading' | 'live_active' | 'ai_unavailable';
+
+export interface LiveAiDetection {
+  class: string;
+  category: 'persona' | 'animal' | 'vehiculo';
+  confidence: number;
+  bbox_norm: [number, number, number, number];
+  static: boolean;
+}
+
+export interface LiveAiFrameMessage {
+  type: 'live_ai_frame';
+  status: LiveOverlayState;
+  camera_id: string;
+  frame_ts: number;
+  inference_ms: number;
+  image_w: number;
+  image_h: number;
+  target_fps: number;
+  effective_fps: number;
+  real_fps: number;
+  suppressed_static_count: number;
+  detections: LiveAiDetection[];
+}
+
+export interface LiveAiStatusMessage {
+  type: 'live_ai_status';
+  status: LiveOverlayState;
+  viewerId?: string;
+  viewerCount: number;
+  target_fps: number;
+  effective_fps: number;
+  real_fps: number;
+  lastError: string | null;
+  config?: {
+    defaultDelayMs: number;
+    boxTtlMs: number;
+    idleTimeoutS: number;
+    targetFps: number;
+  };
+}
+
 export interface AiStatusResponse {
   enabled: boolean;
   online: boolean;
@@ -125,6 +168,17 @@ export interface AiStatusResponse {
   activeEventId: number | null;
   lastCheckAt: string | null;
   lastError: string | null;
+  live?: {
+    active: boolean;
+    status: LiveOverlayState;
+    viewerCount: number;
+    targetFps: number;
+    effectiveFps: number;
+    realFps: number;
+    overlayDelayMs: number;
+    boxTtlMs: number;
+    idleTimeoutSeconds: number;
+  };
   engine: {
     status?: string;
     model?: string;

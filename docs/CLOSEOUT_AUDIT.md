@@ -49,7 +49,14 @@ Prueba realizada directamente sobre stream RTSP en vivo, negociación MSE WebSoc
 
 ---
 
-## 4. Capacidades Fuera de Alcance / Limitaciones Conocidas de Hardware
+## 4. Capacidades Fuera de Alcance, Seguridad y Cierre `v1.3.0-live`
 
 - **Luz / Modo Día-Noche físico:** No controlable localmente por HTTP (`403 Forbidden`); solo lectura inferida (`/api/daynight`, saturación HSV). Ver `docs/DAYNIGHT_PROBE.md`.
-- **Micrófono ("hablar" hacia cámara) y PTZ:** Fuera de alcance (`PTZ` presenta fallo físico/mecánico en el hardware de la cámara).
+- **Micrófono ("hablar" hacia cámara), PTZ y funciones fuera de alcance:** `PTZ` presenta fallo físico/mecánico en el hardware de la cámara; tracking pesado, zonas virtuales y notificaciones quedan fuera de alcance.
+- **Seguridad y privacidad operativa:**
+  - La cámara `192.168.1.41` opera actualmente con contraseña vacía para `admin` y apunta a la fachada/entrada del hogar; mantener el NVR exclusivamente en LAN/VPN privada, configurar contraseña en la app móvil EseeCloud (`CAMERA_PASS` en `.env`) y no subir capturas reales (`data/overlay_debug/`, `data/events/`, `.env` excluidos en `.gitignore`).
+- **Política de artefactos de compilación (`dist/`):** `web/backend/dist/` queda excluido del control de versiones en `.gitignore` y se reconstruye en el stage multi-etapa de `Dockerfile` (`npm run build`), sin reescribir historial previo.
+- **Cierre de overlay en vivo (`v1.3.0-live`):**
+  - Verificado con persona real caminando (`53` frames `IA · persona` `38%–77%`, latencia media `279 ms`, `3.7–4.0 fps` reales, vehículos estacionados filtrados `suppressed_static_total: 799` tras `2,291` inferencias y `dropped_stale: 0`).
+  - Estabilidad continua (~13 min activos): `c2l_nvr` `27.60% CPU` (`227.4 MiB / 7.58 GiB`), `c2l_ai_engine` `86.19% CPU` (`163.1 MiB / 512 MiB`), grabación en modo `motion` generando clips MP4 completos sin pérdida de segmentos (`c2l_20261205_013347.mp4` a `014058.mp4`). Ver detalle completo en [docs/OVERLAY_DEBUG.md](OVERLAY_DEBUG.md).
+  - Retorno bajo demanda tras apagar el interruptor (`52e10d3`): `942` inferencias (`avg_inference_ms: 92.75 ms`, `suppressed_static_total: 460/510`, `dropped_stale: 0`); al desconectar (`viewerCount: 0`, `status: "idle"`), **`c2l_ai_engine` bajó a `0.18% CPU`** (`168.3 MiB`) y **`c2l_nvr` a `4.77% CPU`** (`145.6 MiB`).

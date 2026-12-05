@@ -252,6 +252,28 @@
                 }
               </div>
 
+              <!-- Live AI Overlay Toggle Button -->
+              <button
+                class="btn-action ai-live-toggle-btn"
+                [class.active]="liveAiEnabled()"
+                [class.loading]="liveAiEnabled() && liveAiState() === 'live_loading'"
+                [class.unavailable]="liveAiEnabled() && liveAiState() === 'ai_unavailable'"
+                (click)="toggleLiveAi()"
+                [attr.aria-pressed]="liveAiEnabled()"
+                aria-label="Detección IA en vivo"
+                [title]="liveAiEnabled() ? 'Desactivar detección IA en vivo' : 'Activar detección IA en vivo (bajo demanda)'"
+              >
+                @if (!liveAiEnabled()) {
+                  🤖 IA en vivo: OFF
+                } @else if (liveAiState() === 'live_loading') {
+                  ⏳ IA: Cargando...
+                } @else if (liveAiState() === 'ai_unavailable') {
+                  ⚠️ IA no disponible
+                } @else {
+                  🤖 IA: Activa ({{ liveAiRealFps().toFixed(1) }} fps)
+                }
+              </button>
+
               <!-- Overlay HUD Toggle Button -->
               <button
                 class="btn-action hud-toggle-btn"
@@ -335,8 +357,51 @@
             </div>
           }
 
+          <!-- Optional Live AI Tuning Bar (shown when Live AI overlay is enabled) -->
+          @if (liveAiEnabled()) {
+            <div class="live-ai-config-bar" role="region" aria-label="Opciones de detección IA en vivo">
+              <div class="live-ai-bar-group">
+                <span class="ai-status-pill" [class.ok]="liveAiState() === 'live_active'" [class.loading]="liveAiState() === 'live_loading'" [class.error]="liveAiState() === 'ai_unavailable'">
+                  @if (liveAiState() === 'live_loading') {
+                    ⏳ Iniciando IA en vivo (snapshot inicial -> RTSP)...
+                  } @else if (liveAiState() === 'ai_unavailable') {
+                    ⚠️ IA no disponible{{ liveAiErrorReason() ? ': ' + liveAiErrorReason() : '' }} (video y grabación activos)
+                  } @else {
+                    ✅ Detección IA activa ({{ liveAiRealFps().toFixed(1) }} fps)
+                  }
+                </span>
+                <label class="ai-static-toggle">
+                  <input
+                    type="checkbox"
+                    [checked]="liveAiShowStatic()"
+                    (change)="toggleLiveAiStatic()"
+                    aria-label="Mostrar objetos estáticos suprimidos"
+                  />
+                  Mostrar estáticos
+                </label>
+              </div>
+              <div class="live-ai-bar-group">
+                <label for="liveAiDelayRange" class="ai-delay-label">
+                  ⏱️ Sincronía overlay: <strong>{{ liveAiDelayMs() }} ms</strong>
+                </label>
+                <input
+                  id="liveAiDelayRange"
+                  type="range"
+                  class="ai-delay-slider"
+                  min="0"
+                  max="1500"
+                  step="50"
+                  [value]="liveAiDelayMs()"
+                  (input)="onLiveAiDelayInput($event)"
+                  aria-label="Retardo de sincronización del overlay IA en milisegundos"
+                />
+              </div>
+            </div>
+          }
+
           <!-- Native Live Player with Digital Zoom & Drag-to-Pan -->
           <div
+            #livePlayerWrapper
             class="live-player-wrapper"
             (wheel)="onPlayerWheel($event)"
             (mousedown)="startPan($event)"
@@ -353,6 +418,7 @@
           >
             @if (streamMode() === 'snapshot') {
               <img
+                #liveSnapshotImg
                 [src]="snapshotLoopUrl()"
                 class="live-snapshot-img"
                 alt="Stream en vivo Snapshot"
@@ -374,12 +440,14 @@
               ></video>
             }
 
-            <!-- Bottom-Left Safe Motion Alert (Never blocks top OSD: name & timestamp) -->
-            @if (nvr.motionActive()) {
-              <div class="video-overlay-motion-alert pulse-red">
-                🚨 MOVIMIENTO ({{ nvr.motionScore().toFixed(1) }}%)
-              </div>
-            }
+            <!-- Live AI Canvas Overlay aligned to actual video content rect -->
+            <canvas
+              #liveAiCanvas
+              class="live-ai-overlay-canvas"
+              aria-hidden="true"
+              [style.transform]="'scale(' + digitalZoom() + ') translate(' + (zoomPanX() / digitalZoom()) + 'px, ' + (zoomPanY() / digitalZoom()) + 'px)'"
+              [style.transition]="isPanning ? 'none' : 'transform 0.15s ease-out'"
+            ></canvas>
 
             <!-- Optional HUD on Video (Controlled by toggle, semi-transparent, pointer-events none) -->
             @if (showOverlayIndicators()) {
@@ -419,9 +487,21 @@
               @if (nvr.health()?.recorder?.active) {
                 <span class="status-item rec"><span class="dot-rec"></span> REC {{ nvr.recorderStatus().mode === 'motion' ? 'Movimiento' : 'Continuo' }}</span>
               }
-              @if (nvr.motionActive()) {
-                <span class="status-item motion-badge">🚨 Movimiento ({{ nvr.motionScore().toFixed(1) }}%)</span>
+              @if (liveAiEnabled()) {
+                <span class="status-item ai-live-pill" [class.ok]="liveAiState() === 'live_active'" [class.error]="liveAiState() === 'ai_unavailable'">
+                  @if (liveAiState() === 'ai_unavailable') {
+                    ⚠️ IA no disponible
+                  } @else if (liveAiState() === 'live_loading') {
+                    ⏳ IA Cargando
+                  } @else {
+                    🤖 {{ liveAiRealFps().toFixed(1) }} fps | 🧑 {{ liveAiCounts().persona }} · 🐾 {{ liveAiCounts().animal }} · 🚗 {{ liveAiCounts().vehiculo }}
+                  }
+                </span>
               }
+              @if (nvr.motionActive()) {
+                <span class="status-item motion-badge">🚨 Sensor mov. ({{ nvr.motionScore().toFixed(1) }}%)</span>
+              }
+              <span class="status-item mode-tag" title="Versión compilada del sistema">{{ nvr.health()?.build || 'v1.3.0-live' }}</span>
             </div>
           </div>
         </section>

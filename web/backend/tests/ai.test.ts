@@ -4,7 +4,14 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'fs';
 import path from 'path';
 import { migrateUp001, migrateDown001, MIGRATION_001_ID } from '../src/migrations.js';
-import { pickBestDetection, shouldUpdateWithCooldown, AiDetection } from '../src/ai-bridge.js';
+import {
+  pickBestDetection,
+  shouldUpdateWithCooldown,
+  AiDetection,
+  LiveViewerRegistry,
+  sanitizeLiveAiFrameMessage,
+  computeAdaptiveFps,
+} from '../src/ai-bridge.js';
 import { recordMotionStart, updateEventAiMetadata, getEvents, getTimelineEvents } from '../src/events.js';
 import { fastify } from '../src/server.js';
 import { createToken } from '../src/auth.js';
@@ -210,5 +217,101 @@ describe('AI Integration, Migrations, Cooldown & Filters', () => {
       const db = new DatabaseSync(path.join(config.DATA_DIR, 'events.sqlite'));
       db.prepare('DELETE FROM motion_events WHERE id = ?').run(ev.id);
     }
+  });
+
+  test('LiveViewerRegistry activates on first viewer, tracks heartbeat, and auto-stops on idle expiry', () => {
+    let activations = 0;
+    let deactivations = 0;
+    const registry = new LiveViewerRegistry(
+      () => { activations++; },
+      () => { deactivations++; }
+    );
+
+    assert.strictEqual(registry.count(), 0);
+    assert.strictEqual(registry.register('viewer_one_1', 1000), 1);
+    assert.strictEqual(activations, 1);
+    assert.strictEqual(registry.register('viewer_two_2', 2000), 2);
+    assert.strictEqual(activations, 1);
+
+    // Heartbeat keeps viewer_one_1 alive past timeout of viewer_two_2
+    registry.heartbeat('viewer_one_1', 18_000);
+    const evicted1 = registry.sweepExpired(20_000, 23_000); // viewer_two_2 age = 21s -> evicted
+    assert.strictEqual(evicted1, 1);
+    assert.strictEqual(registry.count(), 1);
+    assert.strictEqual(deactivations, 0);
+
+    // All viewers expire -> auto-deactivates
+    const evicted2 = registry.sweepExpired(20_000, 40_000);
+    assert.strictEqual(evicted2, 1);
+    assert.strictEqual(registry.count(), 0);
+    assert.strictEqual(deactivations, 1);
+  });
+
+  test('sanitizeLiveAiFrameMessage rejects invalid frames and computeAdaptiveFps degrades/recovers cleanly', () => {
+    assert.strictEqual(sanitizeLiveAiFrameMessage({ type: 'other' }), null);
+    assert.strictEqual(sanitizeLiveAiFrameMessage({ type: 'live_ai_frame', camera_id: 'cam', frame_ts: 100, inference_ms: 10, image_w: -1, image_h: 360, detections: [] }), null);
+
+    const valid = sanitizeLiveAiFrameMessage({
+      type: 'live_ai_frame',
+      status: 'live_active',
+      camera_id: 'c2l-live',
+      frame_ts: 1700000000000,
+      inference_ms: 95,
+      image_w: 640,
+      image_h: 360,
+      detections: [
+        { class: 'persona', category: 'persona', confidence: 0.89, bbox_norm: [0.1, 0.2, 0.4, 0.8], static: false },
+        { class: 'auto', category: 'vehiculo', confidence: 2.0, bbox_norm: [0.1, 0.2, 0.4, 0.8], static: false }, // invalid conf
+      ],
+    });
+    assert.ok(valid);
+    assert.strictEqual(valid!.detections.length, 1);
+
+    const degraded = computeAdaptiveFps(4, 4, 4, 0);
+    assert.strictEqual(degraded.changed, true);
+    assert.strictEqual(degraded.nextFps, 2);
+
+    const recovered = computeAdaptiveFps(2, 4, 0, 8);
+    assert.strictEqual(recovered.changed, true);
+    assert.strictEqual(recovered.nextFps, 4);
+  });
+
+  test('Live AI SSE & heartbeat endpoints enforce authentication, validate viewerId, and cleanly deactivate on stop', async () => {
+    const validToken = createToken(config.AUTH_USER);
+
+    const unauthStream = await fastify.inject({ method: 'GET', url: '/api/ai/live/stream' });
+    assert.strictEqual(unauthStream.statusCode, 401);
+
+    const unauthHb = await fastify.inject({ method: 'POST', url: '/api/ai/live/heartbeat', payload: { viewerId: 'viewer_abc_123' } });
+    assert.strictEqual(unauthHb.statusCode, 401);
+
+    const badHb = await fastify.inject({
+      method: 'POST',
+      url: '/api/ai/live/heartbeat',
+      headers: { authorization: `Bearer ${validToken}` },
+      payload: { viewerId: '../bad!' },
+    });
+    assert.strictEqual(badHb.statusCode, 400);
+
+    const okHb = await fastify.inject({
+      method: 'POST',
+      url: '/api/ai/live/heartbeat',
+      headers: { authorization: `Bearer ${validToken}` },
+      payload: { viewerId: 'viewer_test_001' },
+    });
+    assert.strictEqual(okHb.statusCode, 200);
+    const hbBody = JSON.parse(okHb.body);
+    assert.strictEqual(hbBody.viewerCount, 1);
+
+    const stopRes = await fastify.inject({
+      method: 'POST',
+      url: '/api/ai/live/stop',
+      headers: { authorization: `Bearer ${validToken}` },
+      payload: { viewerId: 'viewer_test_001' },
+    });
+    assert.strictEqual(stopRes.statusCode, 200);
+    const stopBody = JSON.parse(stopRes.body);
+    assert.strictEqual(stopBody.viewerCount, 0);
+    assert.strictEqual(stopBody.status, 'idle');
   });
 });

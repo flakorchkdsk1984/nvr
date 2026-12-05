@@ -586,12 +586,31 @@
       }
 
       .hud-toggle-btn,
-      .layout-toggle-btn {
+      .layout-toggle-btn,
+      .ai-live-toggle-btn {
         &.active {
           background: rgba(59, 130, 246, 0.2);
           border-color: rgba(59, 130, 246, 0.5);
           color: #60a5fa;
           font-weight: 600;
+        }
+      }
+
+      .ai-live-toggle-btn {
+        &.active {
+          background: rgba(16, 185, 129, 0.18);
+          border-color: rgba(16, 185, 129, 0.55);
+          color: #34d399;
+        }
+        &.loading {
+          background: rgba(245, 158, 11, 0.18);
+          border-color: rgba(245, 158, 11, 0.55);
+          color: #fbbf24;
+        }
+        &.unavailable {
+          background: rgba(239, 68, 68, 0.2);
+          border-color: rgba(239, 68, 68, 0.55);
+          color: #fca5a5;
         }
       }
 
@@ -695,6 +714,15 @@
       height: 100%;
       object-fit: contain;
       background-color: #000;
+    }
+
+    .live-ai-overlay-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 8;
     }
 
     /* Bottom-Left Safe Motion Alert (Never obstructs native camera top OSD: name & timestamp) */
@@ -871,6 +899,67 @@
         font-weight: 600;
         animation: pulseAnim 1.2s infinite;
       }
+
+      &.ai-live-pill {
+        background: rgba(16, 185, 129, 0.16);
+        border-color: rgba(16, 185, 129, 0.4);
+        color: #34d399;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+
+        &.error {
+          background: rgba(239, 68, 68, 0.18);
+          border-color: rgba(239, 68, 68, 0.45);
+          color: #fca5a5;
+        }
+      }
+    }
+  }
+
+  .live-ai-config-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 12px;
+    background: rgba(15, 23, 42, 0.92);
+    border-bottom: 1px solid var(--border-color);
+    font-size: 0.78rem;
+
+    .live-ai-bar-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .ai-status-pill {
+      font-weight: 600;
+      color: #cbd5e1;
+      &.ok { color: #34d399; }
+      &.loading { color: #fbbf24; }
+      &.error { color: #fca5a5; }
+    }
+
+    .ai-static-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      color: var(--text-muted);
+      user-select: none;
+    }
+
+    .ai-delay-label {
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .ai-delay-slider {
+      width: 110px;
+      accent-color: var(--primary);
+      cursor: pointer;
     }
   }
 }

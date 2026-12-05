@@ -87,6 +87,8 @@ VOLUME ["/app/recordings", "/app/data", "/app/cache"]
 # 8555: WebRTC (TCP/UDP)
 EXPOSE 8000 8554 1984 8555/tcp 8555/udp
 
+ENV APP_BUILD=v1.3.0-live
+
 HEALTHCHECK --interval=20s --timeout=5s --start-period=20s --retries=3 \
   CMD curl -fsS http://127.0.0.1:8000/api/health || exit 1
 

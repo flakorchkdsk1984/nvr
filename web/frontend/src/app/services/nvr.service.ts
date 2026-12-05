@@ -323,6 +323,22 @@ export class NvrService {
     );
   }
 
+  sendLiveAiHeartbeat(viewerId: string): Observable<any> {
+    return this.http.post('/api/ai/live/heartbeat', { viewerId });
+  }
+
+  stopLiveAiViewer(viewerId: string): void {
+    try {
+      fetch('/api/ai/live/stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ viewerId }),
+        keepalive: true,
+        credentials: 'same-origin',
+      }).catch(() => {});
+    } catch {}
+  }
+
   fetchEvents(date?: string, category?: string): Observable<MotionEvent[]> {
     const params: string[] = [];
     if (date) params.push(`date=${encodeURIComponent(date)}`);

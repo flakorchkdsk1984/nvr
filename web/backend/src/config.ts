@@ -79,6 +79,13 @@ const ConfigSchema = z.object({
   AI_SAMPLE_FPS: z.coerce.number().min(0.25).max(5).default(1),
   AI_POSTROLL_S: z.coerce.number().min(0).max(30).default(4),
   AI_CLASS_COOLDOWN_S: z.coerce.number().min(0).max(120).default(8),
+
+  // AI Live Video Overlay (on-demand)
+  AI_LIVE_FPS: z.coerce.number().min(0.5).max(8).default(4),
+  AI_LIVE_IDLE_TIMEOUT_S: z.coerce.number().min(5).max(120).default(20),
+  AI_LIVE_OVERLAY_DELAY_MS: z.coerce.number().min(0).max(5000).default(350),
+  AI_LIVE_BOX_TTL_MS: z.coerce.number().min(200).max(5000).default(750),
+  APP_BUILD: z.string().default('v1.3.0-live'),
 });
 
 const parsed = ConfigSchema.safeParse(process.env);

@@ -5,12 +5,12 @@ from typing import Dict
 
 
 DEFAULT_PER_CLASS_CONF: Dict[str, float] = {
-    "persona": 0.42,
-    "perro": 0.40,
-    "gato": 0.40,
-    "auto": 0.50,
-    "moto": 0.45,
-    "bicicleta": 0.45,
+    "persona": 0.38,
+    "perro": 0.35,
+    "gato": 0.35,
+    "auto": 0.45,
+    "moto": 0.40,
+    "bicicleta": 0.40,
 }
 
 
@@ -56,12 +56,12 @@ class AiSettings:
     )
     ort_threads: int = max(1, int(os.getenv("AI_ORT_THREADS", "2")))
     input_size: int = int(os.getenv("AI_INPUT_SIZE", "416"))
-    conf_global: float = float(os.getenv("AI_CONF_GLOBAL", "0.45"))
+    conf_global: float = float(os.getenv("AI_CONF_GLOBAL", "0.40"))
     conf_per_class: Dict[str, float] = field(
         default_factory=lambda: parse_per_class_conf(os.getenv("AI_CONF_PER_CLASS"))
     )
-    min_area_ratio: float = float(os.getenv("AI_MIN_AREA_RATIO", "0.004"))
-    night_conf_offset: float = float(os.getenv("AI_NIGHT_CONF_OFFSET", "-0.05"))
+    min_area_ratio: float = float(os.getenv("AI_MIN_AREA_RATIO", "0.003"))
+    night_conf_offset: float = float(os.getenv("AI_NIGHT_CONF_OFFSET", "-0.04"))
     nms_iou: float = float(os.getenv("AI_NMS_IOU", "0.45"))
     suppress_static_vehicles: bool = os.getenv("AI_SUPPRESS_STATIC_VEHICLES", "true").lower() == "true"
     static_min_changed_pct: float = float(os.getenv("AI_STATIC_MIN_CHANGED_PCT", "5.0"))

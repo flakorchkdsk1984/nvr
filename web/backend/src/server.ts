@@ -74,9 +74,20 @@ import {
 } from './events.js';
 import { getMotionEngine, startMotionEngine, stopMotionEngine } from './motion.js';
 import { getRecorderManager, initRecorderManager, RecordingMode } from './recorder-manager.js';
-import { initAiBridge, getAiStatus, aiBridgeEvents } from './ai-bridge.js';
+import {
+  initAiBridge,
+  stopAiBridge,
+  getAiStatus,
+  aiBridgeEvents,
+  registerLiveAiViewer,
+  heartbeatLiveAiViewer,
+  unregisterLiveAiViewer,
+} from './ai-bridge.js';
+import crypto from 'crypto';
 
 const aiEventsRateLimiter = createRateLimiter(120, 60_000);
+const aiLiveControlRateLimiter = createRateLimiter(240, 60_000);
+const VIEWER_ID_REGEX = /^[a-zA-Z0-9_-]{8,64}$/;
 
 export const fastify = Fastify({
   logger: false,
@@ -390,6 +401,75 @@ fastify.register(async (protectedRoutes) => {
     return await getAiStatus();
   });
 
+  // Live On-Demand AI Overlay Subscription (SSE) + Heartbeat
+  protectedRoutes.get('/api/ai/live/stream', { preHandler: aiEventsRateLimiter }, async (req, reply) => {
+    const { viewerId: rawViewerId } = (req.query as { viewerId?: string }) || {};
+    const viewerId =
+      rawViewerId && VIEWER_ID_REGEX.test(rawViewerId)
+        ? rawViewerId
+        : `v_${crypto.randomBytes(8).toString('hex')}`;
+
+    reply.raw.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      'Connection': 'keep-alive',
+    });
+
+    const initialStatus = registerLiveAiViewer(viewerId);
+    reply.raw.write(`data: ${JSON.stringify(initialStatus)}\n\n`);
+
+    const onFrame = (frameMsg: any) => {
+      try {
+        reply.raw.write(`data: ${JSON.stringify(frameMsg)}\n\n`);
+      } catch {}
+    };
+    const onStatus = (statusMsg: any) => {
+      try {
+        reply.raw.write(`data: ${JSON.stringify({ ...statusMsg, viewerId })}\n\n`);
+      } catch {}
+    };
+
+    aiBridgeEvents.on('live-frame', onFrame);
+    aiBridgeEvents.on('live-status', onStatus);
+
+    const keepalive = setInterval(() => {
+      try {
+        reply.raw.write(': ping\n\n');
+      } catch {}
+    }, 10000);
+
+    req.raw.on('close', () => {
+      clearInterval(keepalive);
+      aiBridgeEvents.off('live-frame', onFrame);
+      aiBridgeEvents.off('live-status', onStatus);
+      unregisterLiveAiViewer(viewerId);
+    });
+
+    return reply;
+  });
+
+  protectedRoutes.post('/api/ai/live/heartbeat', { preHandler: aiLiveControlRateLimiter }, async (req, reply) => {
+    const schema = z.object({
+      viewerId: z.string().regex(VIEWER_ID_REGEX),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.status(400).send({ error: 'viewerId inválido', details: parsed.error.format() });
+    }
+    return heartbeatLiveAiViewer(parsed.data.viewerId);
+  });
+
+  protectedRoutes.post('/api/ai/live/stop', { preHandler: aiLiveControlRateLimiter }, async (req, reply) => {
+    const schema = z.object({
+      viewerId: z.string().regex(VIEWER_ID_REGEX),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.status(400).send({ error: 'viewerId inválido', details: parsed.error.format() });
+    }
+    return unregisterLiveAiViewer(parsed.data.viewerId);
+  });
+
   protectedRoutes.get('/api/events', { preHandler: aiEventsRateLimiter }, async (req, reply) => {
     const querySchema = z.object({
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -623,11 +703,14 @@ if (fs.existsSync(frontendDist)) {
   await fastify.register(fastifyStatic, {
     root: frontendDist,
     prefix: '/',
+    cacheControl: false,
     setHeaders: (res, pathName) => {
       if (pathName.endsWith('.html')) {
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         res.setHeader('Pragma', 'no-cache');
         res.setHeader('Expires', '0');
+      } else {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       }
     },
   });

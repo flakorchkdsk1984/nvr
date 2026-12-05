@@ -66,7 +66,9 @@
   ```
 
 ### Endpoints públicos autenticados en Backend NVR (`:8000`)
-- `GET /api/ai/status`: Estado de salud, modelo, versión, hash SHA-256 verificado, latencia y uso de recursos del motor IA (protegido con sesión JWT y rate limit; nunca expone `AI_ENGINE_TOKEN`).
+- `GET /api/ai/status`: Estado de salud, modelo, versión, hash SHA-256 verificado, latencia, métricas del modo en vivo y uso de recursos del motor IA (protegido con sesión JWT y rate limit; nunca expone `AI_ENGINE_TOKEN`).
+- `GET /api/ai/live/stream` (SSE autenticado): Suscripción bajo demanda al stream de detecciones en vivo (`live_ai_status`, `live_ai_frame` con `bbox_norm`, `image_w`, `image_h`, `real_fps` y flag `static`).
+- `POST /api/ai/live/heartbeat` / `POST /api/ai/live/stop`: Mantienen viva o cierran explícitamente la sesión de análisis en vivo (`AI_LIVE_IDLE_TIMEOUT_S`).
 - `GET /api/events` y `GET /api/timeline`: Soportan filtros validados por lista blanca (`category=persona|animal|vehiculo`, `class=persona|perro|gato|auto|moto|bicicleta`, `date=YYYY-MM-DD`, `minConfidence=0..1`).
 - `GET /api/events/:id/snapshot?variant=box|raw`: Devuelve la miniatura anotada con bounding box (`box`) o la captura original limpia sin caja (`raw`).
 - `GET /api/events/live` (SSE): Emite eventos `{ type: "ai_detection", event }` cuando un evento en curso recibe clasificación IA.
@@ -103,10 +105,27 @@ Variables en `.env` (ver `.env.example`):
 
 ---
 
-## 5. Solución de Problemas
+## 5. Overlay IA en Video en Vivo (Bajo Demanda — `v1.3.0`)
 
-- **`⚠️ IA Offline` en la pestaña Eventos:**
+- **Activación bajo demanda y consumo cero en reposo:** El análisis continuo solo se inicia mientras al menos un cliente autenticado mantiene encendido **"🤖 IA en vivo"** vía SSE `/api/ai/live/stream` + heartbeat cada `10s`. Al apagar el interruptor, cambiar de pestaña o vencer `AI_LIVE_IDLE_TIMEOUT_S=20`, el pipe FFmpeg (`rtsp://127.0.0.1:8554/c2l_sd`) se detiene inmediatamente y el consumo adicional vuelve a `0%`.
+- **Un solo origen sin recargar la cámara:** Consume el sub-stream local de `go2rtc` (`c2l_sd` 640×360) con `-fps_mode passthrough -analyzeduration 500000 -probesize 500000` (con puente temporal `/snapshot.jpg` a `1 fps` únicamente hasta que llega el primer keyframe RTSP, deteniéndose luego por completo). Descartados `/api/frame.jpeg` de go2rtc (`8.7–16.1 s` por request) y polling directo continuo de `/snapshot.jpg` (`0.46–1.46 s`).
+- **Presupuesto medido por FPS (10 s estacionario sobre `c2l_sd`, tope `ai-engine = 1.5 CPU / 150%`):**
+  - **Reposo (overlay OFF):** `c2l_nvr` `4.5%` | `c2l_ai_engine` `0.2%`.
+  - **2 fps (`1.9` fps reales, RTT `103.5 ms`):** `c2l_nvr` `12.98%` | `c2l_ai_engine` `37.23%` media (pico `80.65%`).
+  - **4 fps (`3.6` fps reales, RTT `115.5 ms`):** `c2l_nvr` `17.27%` | `c2l_ai_engine` `63.43%` media (~45% del presupuesto, pico `86.64%`). **Elegido por defecto (`AI_LIVE_FPS=4`)** con autodegradación `4 -> 2 -> 1 fps` ante congestión.
+  - **5 fps (`4.9` fps reales, RTT `92.5 ms`):** `c2l_nvr` `13.47%` | `c2l_ai_engine` `73.49%` media (pico `103.37%`).
+- **Sincronización y estilo visual:**
+  - `AI_LIVE_OVERLAY_DELAY_MS=350`: Compensa que las detecciones (~150 ms) lleguen antes que el reproductor MSE (`0.2–0.8 s` de buffer + decodificación). Ajustable en vivo (`0–1500 ms`).
+  - `AI_LIVE_BOX_TTL_MS=750`: Suavizado por IoU sin tracker pesado y expiración automática (sin cajas congeladas).
+  - Paleta compartida con las miniaturas (`#10b981` persona, `#f59e0b` animal, `#3b82f6` vehículo) y regla anti-OSD superior (`0–11%` del alto del video libre de etiquetas). Opcionalmente `"Mostrar estáticos"` pinta vehículos estacionados suprimidos en gris punteado (`#94a3b8`).
+
+---
+
+## 6. Solución de Problemas
+
+- **`⚠️ IA Offline` en Eventos / `⚠️ IA no disponible` en Vivo:**
   - Verifica estado del contenedor: `docker compose ps` y `docker logs --tail 50 c2l_ai_engine`.
-  - Comprueba que `AI_ENGINE_TOKEN` coincida en ambos contenedores (`.env` compartido por `docker compose`).
+  - Comprueba que `AI_ENGINE_TOKEN` coincida en ambos contenedores (`.env` compartido por `docker compose`). El stream de video y la grabación siguen operando con normalidad.
+- **Las cajas en vivo aparecen ligeramente adelantadas o atrasadas respecto al video:** Ajusta el deslizador **"Sincronía overlay (ms)"** o modifica `AI_LIVE_OVERLAY_DELAY_MS` en `.env` (por ejemplo `250–600 ms` en MSE).
 - **Falsos positivos de `auto` o mascotas:** Sube el umbral específico en `AI_CONF_PER_CLASS` (por ejemplo `auto:0.60`) o incrementa `AI_MIN_AREA_RATIO=0.008` y reinicia `ai-engine`.
 - **Revertir migración SQLite:** En caso necesario, `migrateDown001` en `web/backend/src/migrations.ts` revierte las columnas `ai_*` conservando intactos todos los eventos históricos de movimiento.

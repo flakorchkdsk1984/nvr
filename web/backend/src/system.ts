@@ -13,6 +13,7 @@ const execAsync = promisify(exec);
 
 export interface HealthStatus {
   status: 'ok' | 'degraded' | 'error';
+  build?: string;
   timestamp: string;
   camera: {
     online: boolean;
@@ -79,6 +80,7 @@ export async function checkSystemHealth(): Promise<HealthStatus> {
 
   return {
     status: overall,
+    build: config.APP_BUILD,
     timestamp: new Date().toISOString(),
     camera: {
       online: cameraOnline,

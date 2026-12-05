@@ -33,6 +33,8 @@ class InferenceJob:
     day_night: str
     enqueued_at: float
     future: Future
+    annotate: bool = True
+    include_static: bool = False
 
 
 class BoundedInferenceWorker:
@@ -96,6 +98,8 @@ class BoundedInferenceWorker:
                     day_night=job.day_night,
                     camera_id=job.camera_id,
                     event_id=job.event_id,
+                    annotate=job.annotate,
+                    include_static=job.include_static,
                 )
                 dt_ms = round((time.perf_counter() - t0) * 1000.0, 2)
                 self.total_inferences += 1
@@ -206,6 +210,8 @@ async def analyze_frame(
     event_id: Optional[int] = Form(None),
     camera_id: str = Form("c2l-y-a"),
     day_night: str = Form("unknown"),
+    annotate: bool = Form(True),
+    include_static: bool = Form(False),
     authorization: Optional[str] = Header(None),
 ) -> Dict[str, Any]:
     verify_service_token(authorization)
@@ -227,6 +233,8 @@ async def analyze_frame(
         day_night=clean_dn,
         enqueued_at=time.perf_counter(),
         future=fut,
+        annotate=annotate,
+        include_static=include_static,
     )
     worker.submit(job)
 
