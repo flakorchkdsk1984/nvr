@@ -71,6 +71,10 @@ services:
       - AI_SAMPLE_FPS=${AI_SAMPLE_FPS:-1}
       - AI_POSTROLL_S=${AI_POSTROLL_S:-4}
       - AI_CLASS_COOLDOWN_S=${AI_CLASS_COOLDOWN_S:-8}
+      - AI_LIVE_FPS=${AI_LIVE_FPS:-4}
+      - AI_LIVE_IDLE_TIMEOUT_S=${AI_LIVE_IDLE_TIMEOUT_S:-20}
+      - AI_LIVE_OVERLAY_DELAY_MS=${AI_LIVE_OVERLAY_DELAY_MS:-350}
+      - AI_LIVE_BOX_TTL_MS=${AI_LIVE_BOX_TTL_MS:-750}
 
     volumes:
       # ========================================================================
