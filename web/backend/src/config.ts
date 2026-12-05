@@ -85,6 +85,7 @@ const ConfigSchema = z.object({
   AI_LIVE_IDLE_TIMEOUT_S: z.coerce.number().min(5).max(120).default(20),
   AI_LIVE_OVERLAY_DELAY_MS: z.coerce.number().min(0).max(5000).default(350),
   AI_LIVE_BOX_TTL_MS: z.coerce.number().min(200).max(5000).default(750),
+  APP_BUILD: z.string().default('v1.3.0-live'),
 });
 
 const parsed = ConfigSchema.safeParse(process.env);

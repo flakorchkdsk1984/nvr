@@ -211,10 +211,10 @@ export function computeAdaptiveFps(
   const idx = ladder.findIndex((v) => v >= currentFps);
   const currIdx = idx === -1 ? ladder.length - 1 : idx;
 
-  if (consecutiveSlow >= 3 && currIdx > 0) {
+  if (consecutiveSlow >= 4 && currIdx > 0) {
     return { nextFps: ladder[currIdx - 1], changed: true };
   }
-  if (consecutiveFast >= 12 && currIdx < ladder.length - 1) {
+  if (consecutiveFast >= 8 && currIdx < ladder.length - 1) {
     return { nextFps: ladder[currIdx + 1], changed: true };
   }
   return { nextFps: ladder[currIdx], changed: false };
@@ -307,6 +307,8 @@ class AiEngineBridge {
   private liveRestartTimer: NodeJS.Timeout | null = null;
   private liveSampleTimer: NodeJS.Timeout | null = null;
   private liveWatchdogTimer: NodeJS.Timeout | null = null;
+  private liveWarmupTimer: NodeJS.Timeout | null = null;
+  private liveFirstRtspFrame = false;
   private liveReconnectAttempts = 0;
   private liveStreamActive = false;
   private liveJpegBuffer: Buffer = Buffer.alloc(0);
@@ -584,6 +586,7 @@ class AiEngineBridge {
     this.liveRecentCompletedAt = [];
     this.latestLiveFrame = null;
     this.lastSentLiveFrameTs = 0;
+    this.liveFirstRtspFrame = false;
     this.liveLastErrorAt = 0;
     this.liveState = 'live_loading';
 
@@ -600,14 +603,29 @@ class AiEngineBridge {
       }, 3000);
     }
 
-    // 1-shot warm snapshot at t=0 so the user sees boxes in <1s while RTSP finishes initial IDR lock (~9s)
-    void this.analyzeOneShotWarmFrame();
+    // Bridge initial ~10-16s RTSP IDR wait with 1 fps /snapshot.jpg polling ONLY until first RTSP frame arrives
+    void this.pollWarmupSnapshot();
+    this.liveWarmupTimer = setInterval(() => {
+      if (this.liveFirstRtspFrame || !this.liveStreamActive) {
+        if (this.liveWarmupTimer) {
+          clearInterval(this.liveWarmupTimer);
+          this.liveWarmupTimer = null;
+        }
+        return;
+      }
+      void this.pollWarmupSnapshot();
+    }, 1000);
   }
 
   private stopLiveMode(): void {
     if (!this.liveStreamActive && !this.liveFfmpeg) return;
     this.liveStreamActive = false;
+    this.liveFirstRtspFrame = false;
 
+    if (this.liveWarmupTimer) {
+      clearInterval(this.liveWarmupTimer);
+      this.liveWarmupTimer = null;
+    }
     if (this.liveRestartTimer) {
       clearTimeout(this.liveRestartTimer);
       this.liveRestartTimer = null;
@@ -642,6 +660,8 @@ class AiEngineBridge {
     const args = [
       '-loglevel', 'error',
       '-rtsp_transport', 'tcp',
+      '-analyzeduration', '500000',
+      '-probesize', '500000',
       '-i', rtspUrl,
       '-fps_mode', 'passthrough',
       '-q:v', '6',
@@ -699,6 +719,13 @@ class AiEngineBridge {
       }
       const frame = Buffer.from(this.liveJpegBuffer.subarray(start, end + 2));
       this.liveJpegBuffer = this.liveJpegBuffer.subarray(end + 2);
+      if (!this.liveFirstRtspFrame) {
+        this.liveFirstRtspFrame = true;
+        if (this.liveWarmupTimer) {
+          clearInterval(this.liveWarmupTimer);
+          this.liveWarmupTimer = null;
+        }
+      }
       this.latestLiveFrame = { buffer: frame, frameTs: Date.now() };
     }
   }
@@ -716,11 +743,11 @@ class AiEngineBridge {
     }, intervalMs);
   }
 
-  private async analyzeOneShotWarmFrame(): Promise<void> {
-    if (!this.liveStreamActive || this.latestLiveFrame || this.liveInFlight) return;
+  private async pollWarmupSnapshot(): Promise<void> {
+    if (!this.liveStreamActive || this.liveFirstRtspFrame || this.latestLiveFrame || this.liveInFlight) return;
     try {
       const snap = await getLiveSnapshotBuffer();
-      if (!this.liveStreamActive || this.latestLiveFrame) return;
+      if (!this.liveStreamActive || this.liveFirstRtspFrame || this.latestLiveFrame) return;
       await this.analyzeLiveJpeg(snap.buffer, Date.now());
     } catch {
       // Non-fatal: wait calmly for RTSP keyframe lock
@@ -762,11 +789,11 @@ class AiEngineBridge {
       if (!this.liveStreamActive) return;
 
       const rttMs = Date.now() - t0;
-      const budgetMs = Math.max(260, (1000 / Math.max(1, this.liveEffectiveFps)) * 0.9);
+      const budgetMs = Math.max(320, (1000 / Math.max(1, this.liveEffectiveFps)) * 1.15);
       if (rttMs > budgetMs || data.status === 'dropped_stale') {
         this.liveConsecutiveSlow++;
         this.liveConsecutiveFast = 0;
-      } else if (rttMs < 150) {
+      } else if (rttMs <= 230) {
         this.liveConsecutiveFast++;
         this.liveConsecutiveSlow = 0;
       } else {
@@ -786,6 +813,7 @@ class AiEngineBridge {
         this.liveConsecutiveFast = 0;
         addLog('info', `IA en vivo ajustada automáticamente a ${this.liveEffectiveFps} fps (RTT ${rttMs}ms)`);
         this.scheduleLiveSampler();
+        this.emitLiveStatus();
       }
 
       if (data.status === 'dropped_stale') return;

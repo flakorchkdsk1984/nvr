@@ -703,11 +703,14 @@ if (fs.existsSync(frontendDist)) {
   await fastify.register(fastifyStatic, {
     root: frontendDist,
     prefix: '/',
+    cacheControl: false,
     setHeaders: (res, pathName) => {
       if (pathName.endsWith('.html')) {
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         res.setHeader('Pragma', 'no-cache');
         res.setHeader('Expires', '0');
+      } else {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       }
     },
   });

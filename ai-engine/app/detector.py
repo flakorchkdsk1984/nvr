@@ -214,20 +214,90 @@ def compute_roi_changed_pct(
     return float((np.abs(roi_a - roi_b) > pixel_delta_thr).mean() * 100.0)
 
 
+def _compute_iou_box(a: List[float], b: List[float]) -> float:
+    ix1 = max(a[0], b[0])
+    iy1 = max(a[1], b[1])
+    ix2 = min(a[2], b[2])
+    iy2 = min(a[3], b[3])
+    iw = max(0.0, ix2 - ix1)
+    ih = max(0.0, iy2 - iy1)
+    inter = iw * ih
+    if inter <= 0.0:
+        return 0.0
+    area_a = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1])
+    area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+    union = area_a + area_b - inter
+    return inter / union if union > 0.0 else 0.0
+
+
 class StaticVehicleFilter:
-    """Filters stationary parked vehicles when motion was triggered by unrelated foliage/wind."""
+    """Filters stationary parked vehicles using normalized ROI pixel delta + spatial IoU dwell."""
 
     def __init__(
         self,
         min_changed_pct: float = 5.0,
         max_baseline_age_s: float = 30.0,
         min_baseline_step_s: float = 0.85,
+        stationary_iou_thr: float = 0.80,
+        stationary_dwell_s: float = 2.0,
     ) -> None:
         self.min_changed_pct = float(min_changed_pct)
         self.max_baseline_age_s = float(max_baseline_age_s)
         self.min_baseline_step_s = float(min_baseline_step_s)
+        self.stationary_iou_thr = float(stationary_iou_thr)
+        self.stationary_dwell_s = float(stationary_dwell_s)
         self._last_camera_frame: Dict[str, Tuple[float, np.ndarray]] = {}
         self._event_seed: Dict[int, Tuple[float, np.ndarray, np.ndarray, List[Dict[str, Any]]]] = {}
+        self._vehicle_tracks: Dict[str, List[Dict[str, Any]]] = {}
+
+    @staticmethod
+    def _norm_box(det: Dict[str, Any], img_w: int, img_h: int) -> List[float]:
+        bn = det.get("bbox_norm")
+        if isinstance(bn, (list, tuple)) and len(bn) == 4:
+            return [float(bn[0]), float(bn[1]), float(bn[2]), float(bn[3])]
+        x1, y1, x2, y2 = det["bbox"]
+        return [x1 / max(1, img_w), y1 / max(1, img_h), x2 / max(1, img_w), y2 / max(1, img_h)]
+
+    def _update_and_check_stationary(
+        self,
+        camera_id: str,
+        det_norm: List[float],
+        pixel_static: bool,
+        now: float,
+    ) -> bool:
+        tracks = [
+            t
+            for t in self._vehicle_tracks.get(camera_id, [])
+            if (now - t["last_seen"]) <= self.max_baseline_age_s and now >= t["last_seen"]
+        ]
+        best_track: Optional[Dict[str, Any]] = None
+        best_iou = self.stationary_iou_thr
+        for t in tracks:
+            iou = _compute_iou_box(t["bbox_norm"], det_norm)
+            if iou >= best_iou:
+                best_iou = iou
+                best_track = t
+
+        if best_track is not None:
+            best_track["bbox_norm"] = det_norm
+            best_track["last_seen"] = now
+            if pixel_static:
+                best_track["locked_static"] = True
+            dwell = now - best_track["first_seen"]
+            is_stationary = pixel_static or best_track["locked_static"] or dwell >= self.stationary_dwell_s
+            self._vehicle_tracks[camera_id] = tracks[-20:]
+            return is_stationary
+
+        tracks.append(
+            {
+                "bbox_norm": det_norm,
+                "first_seen": now,
+                "last_seen": now,
+                "locked_static": pixel_static,
+            }
+        )
+        self._vehicle_tracks[camera_id] = tracks[-20:]
+        return pixel_static
 
     def filter_detections_detailed(
         self,
@@ -238,8 +308,10 @@ class StaticVehicleFilter:
         now_s: Optional[float] = None,
     ) -> Tuple[List[Dict[str, Any]], np.ndarray, int, List[Dict[str, Any]]]:
         now = time.monotonic() if now_s is None else now_s
+        img_h, img_w = current_bgr.shape[:2]
         curr_gray = cv2.cvtColor(current_bgr, cv2.COLOR_BGR2GRAY)
 
+        # Persons and animals NEVER get suppressed as static even when standing still
         immediate = [{**d, "static": False} for d in detections if d.get("category") != "vehiculo"]
         vehicles = [d for d in detections if d.get("category") == "vehiculo"]
 
@@ -266,12 +338,18 @@ class StaticVehicleFilter:
                         oldest_id = min(self._event_seed, key=lambda k: self._event_seed[k][0])
                         self._event_seed.pop(oldest_id, None)
                     self._event_seed[event_id] = (now, curr_gray, current_bgr.copy(), vehicles)
+                for det in vehicles:
+                    det_norm = self._norm_box(det, img_w, img_h)
+                    self._update_and_check_stationary(camera_id, det_norm, False, now)
                 suppressed_count = len(vehicles)
                 suppressed_vehicles = [{**det, "static": True} for det in vehicles]
             else:
                 for det in vehicles:
                     changed_pct = compute_roi_changed_pct(ref_gray, curr_gray, det["bbox"])
-                    if changed_pct >= self.min_changed_pct:
+                    pixel_static = changed_pct < self.min_changed_pct
+                    det_norm = self._norm_box(det, img_w, img_h)
+                    is_static = self._update_and_check_stationary(camera_id, det_norm, pixel_static, now)
+                    if not is_static:
                         kept_vehicles.append({**det, "static": False})
                     else:
                         suppressed_count += 1
