@@ -108,7 +108,7 @@ Variables en `.env` (ver `.env.example`):
 ## 5. Overlay IA en Video en Vivo (Bajo Demanda — `v1.3.0`)
 
 - **Activación bajo demanda y consumo cero en reposo:** El análisis continuo solo se inicia mientras al menos un cliente autenticado mantiene encendido **"🤖 IA en vivo"** vía SSE `/api/ai/live/stream` + heartbeat cada `10s`. Al apagar el interruptor, cambiar de pestaña o vencer `AI_LIVE_IDLE_TIMEOUT_S=20`, el pipe FFmpeg (`rtsp://127.0.0.1:8554/c2l_sd`) se detiene inmediatamente y el consumo adicional vuelve a `0%`.
-- **Un solo origen sin recargar la cámara:** Consume el sub-stream local de `go2rtc` (`c2l_sd` 640×360) con `-fps_mode passthrough`, manteniendo los productores hacia `192.168.1.41` sin cambios (0 conexiones RTSP extra a la cámara; únicamente 1 snapshot inicial opcional en `t=0` mientras RTSP espera el primer IDR `~9.2s`). Descartados `/api/frame.jpeg` de go2rtc (`8.7–16.1 s` por request) y polling directo de `/snapshot.jpg` (`0.46–1.46 s`).
+- **Un solo origen sin recargar la cámara:** Consume el sub-stream local de `go2rtc` (`c2l_sd` 640×360) con `-fps_mode passthrough -analyzeduration 500000 -probesize 500000` (con puente temporal `/snapshot.jpg` a `1 fps` únicamente hasta que llega el primer keyframe RTSP, deteniéndose luego por completo). Descartados `/api/frame.jpeg` de go2rtc (`8.7–16.1 s` por request) y polling directo continuo de `/snapshot.jpg` (`0.46–1.46 s`).
 - **Presupuesto medido por FPS (10 s estacionario sobre `c2l_sd`, tope `ai-engine = 1.5 CPU / 150%`):**
   - **Reposo (overlay OFF):** `c2l_nvr` `4.5%` | `c2l_ai_engine` `0.2%`.
   - **2 fps (`1.9` fps reales, RTT `103.5 ms`):** `c2l_nvr` `12.98%` | `c2l_ai_engine` `37.23%` media (pico `80.65%`).
