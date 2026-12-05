@@ -5,6 +5,7 @@ import {
   normBboxToCanvasRect,
   computeSafeLabelPosition,
   computeIoU,
+  computeEffectiveBoxTtlMs,
   LiveDetectionTracker,
   validateLiveAiFramePayload,
 } from './live-overlay.utils.ts';
@@ -115,8 +116,26 @@ describe('Live Overlay Geometry, OSD Avoidance, Tracker TTL & Validation', () =>
     assert.strictEqual(smoothBoxes.length, 1);
     assert.strictEqual(smoothBoxes[0].id, personTrackId);
 
-    // After TTL (750ms after 1600ms => 2351ms) -> box expires automatically (never frozen)
-    const expired = tracker.getRenderableBoxes(2351, 750, true);
+    // Faster walk step (disjoint IoU=0, center distance ~0.12 <= 0.18) still maintains smooth track ID
+    tracker.enqueueFrame({
+      ...frame1,
+      frame_ts: 1500,
+      detections: [
+        { class: 'persona', category: 'persona', confidence: 0.94, bbox_norm: [0.34, 0.21, 0.44, 0.61], static: false },
+      ],
+    }, 1500, 350);
+    tracker.flushDueFrames(1850, 750);
+    const fastWalkBoxes = tracker.getRenderableBoxes(1860, 750, false);
+    assert.strictEqual(fastWalkBoxes.length, 1);
+    assert.strictEqual(fastWalkBoxes[0].id, personTrackId);
+
+    // Dynamic TTL extends smoothly at low fps so boxes do not vanish between samples
+    assert.strictEqual(computeEffectiveBoxTtlMs(750, 4, 4), 750);
+    assert.strictEqual(computeEffectiveBoxTtlMs(750, 2, 2), 1100);
+    assert.strictEqual(computeEffectiveBoxTtlMs(750, 0.7, 2), 2000);
+
+    // After TTL (750ms after 1850ms => 2601ms) -> box expires automatically (never frozen)
+    const expired = tracker.getRenderableBoxes(2601, 750, true);
     assert.strictEqual(expired.length, 0);
   });
 

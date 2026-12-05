@@ -267,11 +267,11 @@ describe('AI Integration, Migrations, Cooldown & Filters', () => {
     assert.ok(valid);
     assert.strictEqual(valid!.detections.length, 1);
 
-    const degraded = computeAdaptiveFps(4, 4, 3, 0);
+    const degraded = computeAdaptiveFps(4, 4, 4, 0);
     assert.strictEqual(degraded.changed, true);
     assert.strictEqual(degraded.nextFps, 2);
 
-    const recovered = computeAdaptiveFps(2, 4, 0, 12);
+    const recovered = computeAdaptiveFps(2, 4, 0, 8);
     assert.strictEqual(recovered.changed, true);
     assert.strictEqual(recovered.nextFps, 4);
   });

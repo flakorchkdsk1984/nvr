@@ -136,6 +136,49 @@ class DetectorUnitTests(unittest.TestCase):
         self.assertEqual(supp1, 1)
         self.assertTrue(static1[0]["static"])
 
+    def test_static_filter_scenarios_light_flip_person_still_and_arrival_then_park(self):
+        flt = StaticVehicleFilter(
+            min_changed_pct=5.0,
+            max_baseline_age_s=30.0,
+            min_baseline_step_s=0.85,
+            stationary_iou_thr=0.80,
+            stationary_dwell_s=2.0,
+        )
+        base = np.full((360, 640, 3), 70, dtype=np.uint8)
+        base[160:290, 480:620] = 175
+        parked_car = {"class_name": "auto", "category": "vehiculo", "confidence": 0.85, "bbox": [480, 160, 620, 290]}
+        still_person = {"class_name": "persona", "category": "persona", "confidence": 0.80, "bbox": [180, 90, 240, 240]}
+
+        # 1) Person standing still for 4s is NEVER marked static
+        flt.filter_detections_detailed("cam", None, base, [parked_car, still_person], now_s=0.0)
+        for ts in [1.0, 2.0, 3.0, 4.0]:
+            act, _, _, _ = flt.filter_detections_detailed("cam", None, base, [parked_car, still_person], now_s=ts)
+            self.assertEqual([d["class_name"] for d in act], ["persona"])
+            self.assertFalse(act[0]["static"])
+
+        # 2) NIGHT->DAY lighting flip across parked car ROI (>5% pixel diff) still stays suppressed via IoU lock
+        lit = base.copy()
+        lit[160:220, 480:620] = 240
+        lit[220:290, 480:620] = 90
+        act_flip, _, supp_flip, st_flip = flt.filter_detections_detailed("cam", None, lit, [parked_car], now_s=5.0)
+        self.assertEqual(len(act_flip), 0)
+        self.assertEqual(supp_flip, 1)
+        self.assertTrue(st_flip[0]["static"])
+
+        # 3) New vehicle drives in -> active on arrival (<2s), then becomes static once stationary >=2s
+        arr_frame = lit.copy()
+        arr_frame[180:280, 40:180] = 220
+        arr_frame[200:250, 70:150] = 40
+        arriving_car = {"class_name": "auto", "category": "vehiculo", "confidence": 0.88, "bbox": [40, 180, 180, 280]}
+        act_arr, _, _, _ = flt.filter_detections_detailed("cam", None, arr_frame, [arriving_car], now_s=6.0)
+        self.assertEqual([d["bbox"] for d in act_arr], [[40, 180, 180, 280]])
+
+        # Stays parked in same bbox past dwell threshold (6.0 -> 8.5s) -> now suppressed as static
+        act_parked, _, supp_parked, st_parked = flt.filter_detections_detailed("cam", None, arr_frame, [arriving_car], now_s=8.5)
+        self.assertEqual(len(act_parked), 0)
+        self.assertEqual(supp_parked, 1)
+        self.assertTrue(st_parked[0]["static"])
+
 
 if __name__ == "__main__":
     unittest.main()
