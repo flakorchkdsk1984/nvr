@@ -140,7 +140,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
   private lastDrawnDpr = 0;
 
   // System Config (Camera IP, Recordings dir, etc.)
-  configCameraHost = '192.168.1.40';
+  configCameraHost = '';
   configCameraPort = 80;
   configRecordingsDir = '/home/chkdsk/c2l_nvr/recordings';
   configRetentionDays = 7;

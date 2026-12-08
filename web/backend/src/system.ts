@@ -184,11 +184,29 @@ export async function updateCameraConfig(
       } catch {}
     }
 
-    // 2. Generate updated go2rtc.yaml
+    // 2. Render go2rtc.yaml from template (preserving ffmpeg #audio=opus WebRTC transcoding!)
     const auth = config.CAMERA_USER ? `${config.CAMERA_USER}:${config.CAMERA_PASS}@` : '';
-    const go2rtcYaml = `streams:
-  c2l_hd: eseecloud://${auth}${newHost}:${newPort}/livestream/11
-  c2l_sd: eseecloud://${auth}${newHost}:${newPort}/livestream/12
+    const templateCandidates = [
+      '/app/go2rtc.yaml.template',
+      path.resolve(__dirname, '../../../go2rtc.yaml.template'),
+    ];
+    const templatePath = templateCandidates.find((p) => fs.existsSync(p));
+    let go2rtcYaml = '';
+    if (templatePath) {
+      go2rtcYaml = fs
+        .readFileSync(templatePath, 'utf8')
+        .replace(/\$\{CAMERA_USER\}/g, config.CAMERA_USER || '')
+        .replace(/\$\{CAMERA_PASS\}/g, config.CAMERA_PASS || '')
+        .replace(/\$\{CAMERA_HOST\}/g, newHost)
+        .replace(/\$\{CAMERA_PORT\}/g, String(newPort));
+    } else {
+      go2rtcYaml = `streams:
+  c2l_hd:
+    - eseecloud://${auth}${newHost}:${newPort}/livestream/11
+    - ffmpeg:c2l_hd#video=copy#audio=opus
+  c2l_sd:
+    - eseecloud://${auth}${newHost}:${newPort}/livestream/12
+    - ffmpeg:c2l_sd#video=copy#audio=opus
 
 api:
   listen: ":1984"
@@ -203,13 +221,17 @@ rtsp:
 log:
   level: info
 `;
-
-    const yamlPaths = ['/home/chkdsk/go2rtc.yaml', '/home/chkdsk/c2l_nvr/go2rtc.yaml', '/app/go2rtc.yaml'];
-    for (const yp of yamlPaths) {
-      try {
-        fs.writeFileSync(yp, go2rtcYaml, 'utf8');
-      } catch {}
     }
+
+    const activeYaml =
+      process.env.GO2RTC_CONFIG_PATH ||
+      [
+        '/app/go2rtc.yaml',
+        path.resolve(__dirname, '../../../go2rtc.yaml'),
+        '/home/chkdsk/c2l_nvr/go2rtc.yaml',
+      ].find((p) => fs.existsSync(p)) ||
+      '/app/go2rtc.yaml';
+    fs.writeFileSync(activeYaml, go2rtcYaml, 'utf8');
 
     // 3. Restart go2rtc and recorder
     addLog('warn', `Reconfigurando cámara IP a: ${newHost}:${newPort}...`);
@@ -223,7 +245,6 @@ log:
       ? '/home/chkdsk/bin/go2rtc'
       : 'go2rtc';
 
-    const activeYaml = yamlPaths.find((p) => fs.existsSync(p)) || '/app/go2rtc.yaml';
     if (fs.existsSync(go2rtcBin) || go2rtcBin === 'go2rtc') {
       const child = spawn(go2rtcBin, ['-c', activeYaml], { detached: true, stdio: 'ignore' });
       child.unref();

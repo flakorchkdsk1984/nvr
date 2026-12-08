@@ -1,7 +1,7 @@
 # Documentación de la API de la Cámara EseeCloud C2L-Y-A
 
 **Dispositivo:** EseeCloud C2L-Y-A (SoC HiSilicon Hi3510 / Sensor CMOS HD)  
-**IP Local:** `192.168.1.40`  
+**IP Local:** `${CAMERA_HOST}` (configurada exclusivamente en `.env`)  
 **Puerto HTTP:** `80` (Nginx embebido reverse-proxy hacia daemon CGI / FastCGI)  
 **Autenticación:** HTTP Basic Auth (`admin` con contraseña vacía)
 
@@ -10,21 +10,21 @@
 ## 1. Endpoints de Transmisión y Captura
 
 ### 1.1 Captura JPEG Instantánea
-- **URL:** `GET http://192.168.1.40/snapshot.jpg`
+- **URL:** `GET http://<CAMERA_HOST>/snapshot.jpg`
 - **Autenticación:** Basic Auth (`Authorization: Basic YWRtaW46`)
 - **Respuesta:** Imagen JPEG 640x360 con cabecera `Content-Type: application/octet-stream`.
 - **Rendimiento:** ~150-300 ms de latencia.
 - **Uso en NVR:** Inferencia de estado Día/Noche mediante análisis HSV, generación de miniaturas y captura manual.
 
 ### 1.2 Flujo de Video HD (Stream 11)
-- **URL:** `GET http://192.168.1.40/livestream/11`
+- **URL:** `GET http://<CAMERA_HOST>/livestream/11`
 - **Protocolo:** HiSilicon interleaved RTP sobre HTTP (`Transport: RTP/AVP/TCP;unicast;hisiinterleaved=0-1`)
 - **Video:** H.264 (Main Profile) @ 1280x720 15 fps (bps: 1024 kbps)
 - **Audio:** AAC LC (Low Complexity) @ 8000 Hz, 1 canal (mono), Payload Type 104
-- **Consumo en NVR:** Ingesta por `go2rtc` con la URL `eseecloud://admin:@192.168.1.40:80/livestream/11`.
+- **Consumo en NVR:** Ingesta por `go2rtc` con la URL `eseecloud://admin:@<CAMERA_HOST>:80/livestream/11`.
 
 ### 1.3 Flujo de Video SD (Stream 12 - Sub-stream)
-- **URL:** `GET http://192.168.1.40/livestream/12`
+- **URL:** `GET http://<CAMERA_HOST>/livestream/12`
 - **Protocolo:** HiSilicon interleaved RTP sobre HTTP
 - **Video:** H.264 (Main Profile) @ 640x360 15 fps (bps: 128 kbps)
 - **Audio:** AAC LC @ 8000 Hz mono
@@ -48,7 +48,7 @@ Se desarrolló y compiló un parche para `go2rtc` que:
    ```yaml
    streams:
      c2l_hd:
-       - eseecloud://admin:@192.168.1.40:80/livestream/11
+       - eseecloud://${CAMERA_USER}:${CAMERA_PASS}@${CAMERA_HOST}:${CAMERA_PORT}/livestream/11
        - ffmpeg:c2l_hd#video=copy#audio=opus
    ```
 4. **Grabador NVR:** La tubería continua de grabación FFmpeg utiliza `-c copy`, preservando el stream original de video H.264 y el stream original de audio AAC sin re-codificación ni pérdida de sincronización ni consumo de CPU.
@@ -58,12 +58,12 @@ Se desarrolló y compiló un parche para `go2rtc` que:
 ## 3. Control PTZ (`ptzctrl.cgi`) y Presets (`preset.cgi`)
 
 ### 3.1 Control PTZ
-- **URL:** `GET http://192.168.1.40/cgi-bin/hi3510/ptzctrl.cgi?-step=[0|1]&-act=[ACCION]&-speed=[1-8]`
+- **URL:** `GET http://<CAMERA_HOST>/cgi-bin/hi3510/ptzctrl.cgi?-step=[0|1]&-act=[ACCION]&-speed=[1-8]`
 - **Respuesta válida:** `[Success] ptz ok` (HTTP 200)
 - **Acciones soportadas:** `up`, `down`, `left`, `right`, `stop`, `zoomin`, `zoomout`, `focusin`, `focusout`, `auto`, `cruisestop`.
 
 ### 3.2 Presets
-- **URL:** `GET http://192.168.1.40/cgi-bin/hi3510/preset.cgi?-status=1&-act=[goto|set]&-number=[1-8]`
+- **URL:** `GET http://<CAMERA_HOST>/cgi-bin/hi3510/preset.cgi?-status=1&-act=[goto|set]&-number=[1-8]`
 - **Respuesta:** `[Success] preset ok` (HTTP 200).
 
 ---
