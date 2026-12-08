@@ -9,6 +9,8 @@ import {
   signal,
   ElementRef,
   ViewChild,
+  ViewContainerRef,
+  ComponentRef,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -33,6 +35,7 @@ import {
   validateLiveAiFramePayload,
   validateLiveAiStatusPayload,
 } from './utils/live-overlay.utils';
+import type { StatsDrilldownEvent } from './stats/stats-dashboard.component';
 
 @Component({
   selector: 'app-root',
@@ -47,7 +50,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
   public readonly Math = Math;
 
   // Tab navigation
-  activeTab = signal<'live' | 'recordings' | 'events' | 'system'>('live');
+  activeTab = signal<'live' | 'recordings' | 'events' | 'stats' | 'system'>('live');
 
   // Login form
   loginUser = '';
@@ -194,8 +197,21 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
   timelineDateFilter = signal<string>('');
   timelineSearchFilter = signal<string>('');
   timelineCategoryFilter = signal<string>('');
+  timelineFromUtcFilter = signal<string>('');
+  timelineToUtcFilter = signal<string>('');
+  timelineClassFilter = signal<string>('');
+  timelineMinConfFilter = signal<number>(0);
+  timelineDayNightFilter = signal<'day' | 'night' | ''>('');
+  timelineDrilldownLabel = signal<string>('');
   timelinePage = signal<number>(1);
   timelineLimit = signal<number>(20);
+
+  // Lazy Stats module state
+  statsChunkLoading = signal<boolean>(false);
+  statsChunkError = signal<string>('');
+  @ViewChild('statsHost', { read: ViewContainerRef }) statsHostRef?: ViewContainerRef;
+  private statsCompRef: ComponentRef<any> | null = null;
+  private statsDrillSub?: { unsubscribe(): void };
 
   selectedEvent = signal<TimelineItem | null>(null);
   miniPlayerState = signal<'idle' | 'loading' | 'playing' | 'paused' | 'waiting' | 'error' | 'no_recording'>('idle');
@@ -293,6 +309,13 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         this.loadPtzConfigFromServer();
         this.startHealthPolling();
         this.cleanupMotionStream = this.nvr.initMotionLiveStream();
+        try {
+          const tabParam = new URLSearchParams(window.location.search).get('tab');
+          if (tabParam === 'stats' || tabParam === 'events' || tabParam === 'recordings' || tabParam === 'system') {
+            this.selectTab(tabParam);
+            return;
+          }
+        } catch {}
         setTimeout(() => this.initLivePlayer(), 150);
       }
     });
@@ -322,6 +345,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
       this.cleanupMotionStream();
       this.cleanupMotionStream = undefined;
     }
+    this.unmountStatsComponent();
     this.stopHealthPolling();
     this.stopHolding();
     this.stopLiveAiOverlay();
@@ -378,6 +402,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
       this.cleanupMotionStream();
       this.cleanupMotionStream = undefined;
     }
+    this.unmountStatsComponent();
     this.stopLiveAiOverlay();
     this.destroyLiveStream();
     this.nvr.logout().subscribe(() => {
@@ -386,10 +411,13 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
   }
 
   // Navigation & Tabs
-  selectTab(tab: 'live' | 'recordings' | 'events' | 'system') {
+  selectTab(tab: 'live' | 'recordings' | 'events' | 'stats' | 'system') {
     if (this.activeTab() === 'live' && tab !== 'live') {
       this.stopLiveAiOverlay();
       this.destroyLiveStream();
+    }
+    if (this.activeTab() === 'stats' && tab !== 'stats') {
+      this.unmountStatsComponent();
     }
     this.activeTab.set(tab);
     if (tab === 'live') {
@@ -398,7 +426,53 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
       this.nvr.fetchEvents().subscribe();
       this.nvr.fetchAiStatus().subscribe();
       this.loadTimeline();
+    } else if (tab === 'stats') {
+      setTimeout(() => void this.mountStatsComponent(), 0);
     }
+  }
+
+  private async mountStatsComponent() {
+    if (!this.statsHostRef || this.isDestroyed) return;
+    this.statsChunkLoading.set(true);
+    this.statsChunkError.set('');
+    try {
+      const { StatsDashboardComponent } = await import('./stats/stats-dashboard.component');
+      if (this.activeTab() !== 'stats' || !this.statsHostRef || this.isDestroyed) return;
+      this.unmountStatsComponent();
+      this.statsCompRef = this.statsHostRef.createComponent(StatsDashboardComponent);
+      this.statsCompRef.setInput('themeSkin', this.themeSkin());
+      this.statsDrillSub = this.statsCompRef.instance.drilldownToEvents.subscribe((ev: StatsDrilldownEvent) => {
+        this.onStatsDrilldown(ev);
+      });
+      this.statsChunkLoading.set(false);
+    } catch (err: any) {
+      this.statsChunkLoading.set(false);
+      this.statsChunkError.set(err?.message || 'No se pudo cargar el módulo de estadísticas.');
+    }
+  }
+
+  private unmountStatsComponent() {
+    this.statsDrillSub?.unsubscribe();
+    this.statsDrillSub = undefined;
+    if (this.statsCompRef) {
+      this.statsCompRef.destroy();
+      this.statsCompRef = null;
+    }
+    this.statsHostRef?.clear();
+  }
+
+  onStatsDrilldown(ev: StatsDrilldownEvent) {
+    this.timelineDateFilter.set('');
+    this.timelineSearchFilter.set('');
+    this.timelineCategoryFilter.set(ev.category || '');
+    this.timelineClassFilter.set(ev.aiClass || '');
+    this.timelineFromUtcFilter.set(ev.fromUtc || '');
+    this.timelineToUtcFilter.set(ev.toUtc || '');
+    this.timelineMinConfFilter.set(ev.minConfidence || 0);
+    this.timelineDayNightFilter.set(ev.dayNight || '');
+    this.timelineDrilldownLabel.set(ev.label);
+    this.timelinePage.set(1);
+    this.selectTab('events');
   }
 
   // Audio Controls & Volume
@@ -1630,7 +1704,14 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         this.timelineSort(),
         this.timelineDateFilter() || undefined,
         this.timelineSearchFilter() || undefined,
-        this.timelineCategoryFilter() || undefined
+        this.timelineCategoryFilter() || undefined,
+        this.timelineMinConfFilter() > 0 ? this.timelineMinConfFilter() : undefined,
+        {
+          from: this.timelineFromUtcFilter() || undefined,
+          to: this.timelineToUtcFilter() || undefined,
+          aiClass: this.timelineClassFilter() || undefined,
+          dayNight: this.timelineDayNightFilter() || undefined,
+        }
       )
       .subscribe();
   }
@@ -1663,6 +1744,12 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
     this.timelineDateFilter.set('');
     this.timelineSearchFilter.set('');
     this.timelineCategoryFilter.set('');
+    this.timelineFromUtcFilter.set('');
+    this.timelineToUtcFilter.set('');
+    this.timelineClassFilter.set('');
+    this.timelineMinConfFilter.set(0);
+    this.timelineDayNightFilter.set('');
+    this.timelineDrilldownLabel.set('');
     this.timelinePage.set(1);
     this.loadTimeline();
   }

@@ -69,9 +69,28 @@ import {
   getEventRecording,
   getTimelineEvents,
   closeOrphanedEvents,
+  setKnownDayNightState,
   ALLOWED_AI_CATEGORIES,
   ALLOWED_AI_CLASSES,
 } from './events.js';
+import {
+  ALLOWED_DAY_NIGHT,
+} from './taxonomy.js';
+import {
+  initStatsEngine,
+  stopStatsEngine,
+  queryStatsSummary,
+  queryStatsTimeseries,
+  queryStatsHeatmap,
+  queryStatsBreakdown,
+  queryStatsQuality,
+  queryStatsCsvRows,
+  getStatsMeta,
+  deleteAllStats,
+  resolveRangeDefaults,
+  StatsBucket,
+  StatsFilter,
+} from './stats.js';
 import { getMotionEngine, startMotionEngine, stopMotionEngine } from './motion.js';
 import { getRecorderManager, initRecorderManager, RecordingMode } from './recorder-manager.js';
 import {
@@ -87,6 +106,8 @@ import crypto from 'crypto';
 
 const aiEventsRateLimiter = createRateLimiter(120, 60_000);
 const aiLiveControlRateLimiter = createRateLimiter(240, 60_000);
+const statsReadRateLimiter = createRateLimiter(180, 60_000);
+const statsWriteRateLimiter = createRateLimiter(15, 60_000);
 const VIEWER_ID_REGEX = /^[a-zA-Z0-9_-]{8,64}$/;
 
 export const fastify = Fastify({
@@ -528,6 +549,9 @@ fastify.register(async (protectedRoutes) => {
       limit: z.coerce.number().int().min(1).max(100).optional(),
       sort: z.enum(['asc', 'desc']).optional(),
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      from: z.string().datetime({ offset: true }).optional(),
+      to: z.string().datetime({ offset: true }).optional(),
+      dayNight: z.enum(['day', 'night']).optional(),
       search: z.string().max(64).optional(),
       category: z.enum(ALLOWED_AI_CATEGORIES).optional(),
       class: z.enum(ALLOWED_AI_CLASSES).optional(),
@@ -546,6 +570,9 @@ fastify.register(async (protectedRoutes) => {
       limit: parse.data.limit ?? 20,
       sort: parse.data.sort ?? 'asc',
       date: parse.data.date,
+      from: parse.data.from,
+      to: parse.data.to,
+      dayNight: parse.data.dayNight,
       search: parse.data.search,
       category: parse.data.category,
       aiClass: parse.data.class,
@@ -688,6 +715,183 @@ fastify.register(async (protectedRoutes) => {
     const max = limit ? parseInt(limit, 10) : 50;
     return getLogs(isNaN(max) ? 50 : max);
   });
+
+  // ==========================================
+  // STATISTICS & ANALYTICS (v1.4.0)
+  // ==========================================
+  const statsBaseQuerySchema = z.object({
+    from: z.string().datetime({ offset: true }).optional(),
+    to: z.string().datetime({ offset: true }).optional(),
+    camera: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).optional(),
+    category: z.enum(ALLOWED_AI_CATEGORIES).optional(),
+    class: z.enum(ALLOWED_AI_CLASSES).optional(),
+    minConfidence: z.coerce.number().min(0).max(1).optional(),
+    dayNight: z.enum(ALLOWED_DAY_NIGHT).optional(),
+  });
+
+  function parseStatsFilter(raw: Record<string, any>) {
+    const normalized = Object.fromEntries(
+      Object.entries(raw || {}).filter(([, v]) => v !== '' && v !== undefined)
+    );
+    const parsed = statsBaseQuerySchema.safeParse(normalized);
+    if (!parsed.success) {
+      return { ok: false as const, error: 'Parámetros de estadísticas inválidos', details: parsed.error.format() };
+    }
+
+    const { from, to, camera, category, class: className, minConfidence, dayNight } = parsed.data;
+    if ((from && !to) || (!from && to)) {
+      return { ok: false as const, error: 'Debes indicar tanto "from" como "to" en formato ISO UTC.' };
+    }
+    const resolved = resolveRangeDefaults(from, to);
+    if (!Number.isFinite(resolved.fromMs) || !Number.isFinite(resolved.toMs) || resolved.toMs <= resolved.fromMs) {
+      return { ok: false as const, error: 'El rango de fechas es inválido (to debe ser posterior a from).' };
+    }
+    const maxMs = config.STATS_MAX_RANGE_DAYS * 86400_000;
+    if (resolved.toMs - resolved.fromMs > maxMs) {
+      return {
+        ok: false as const,
+        error: `El rango máximo permitido es de ${config.STATS_MAX_RANGE_DAYS} días.`,
+      };
+    }
+
+    const filter: StatsFilter = {
+      fromUtc: resolved.fromUtc,
+      toUtc: resolved.toUtc,
+      camera,
+      category,
+      className,
+      minConfidence: minConfidence ?? 0,
+      dayNight,
+    };
+    return { ok: true as const, filter };
+  }
+
+  protectedRoutes.get('/api/stats/meta', { preHandler: statsReadRateLimiter }, async () => {
+    return getStatsMeta();
+  });
+
+  protectedRoutes.get('/api/stats/summary', { preHandler: statsReadRateLimiter }, async (req, reply) => {
+    const check = parseStatsFilter(req.query as Record<string, any>);
+    if (!check.ok) {
+      return reply.status(400).send({ error: check.error, details: check.details });
+    }
+    return queryStatsSummary(check.filter);
+  });
+
+  protectedRoutes.get('/api/stats/timeseries', { preHandler: statsReadRateLimiter }, async (req, reply) => {
+    const raw = req.query as Record<string, any>;
+    const check = parseStatsFilter(raw);
+    if (!check.ok) {
+      return reply.status(400).send({ error: check.error, details: check.details });
+    }
+    const extraSchema = z.object({
+      bucket: z.enum(['hour', 'day', 'week', 'month']).default('day'),
+      compare: z.enum(['previous', 'none']).default('previous'),
+      movingAvg: z.coerce.number().int().min(0).max(30).default(0),
+    });
+    const extra = extraSchema.safeParse({
+      bucket: raw?.bucket || 'day',
+      compare: raw?.compare || 'previous',
+      movingAvg: raw?.movingAvg ?? 0,
+    });
+    if (!extra.success) {
+      return reply.status(400).send({ error: 'Parámetros de serie temporal inválidos', details: extra.error.format() });
+    }
+    const spanHours = (Date.parse(check.filter.toUtc) - Date.parse(check.filter.fromUtc)) / 3600_000;
+    if (extra.data.bucket === 'hour' && spanHours > 24 * 45) {
+      return reply.status(400).send({ error: 'La resolución por hora permite hasta 45 días por consulta.' });
+    }
+    return queryStatsTimeseries(
+      check.filter,
+      extra.data.bucket as StatsBucket,
+      extra.data.compare === 'previous',
+      extra.data.movingAvg
+    );
+  });
+
+  protectedRoutes.get('/api/stats/heatmap', { preHandler: statsReadRateLimiter }, async (req, reply) => {
+    const check = parseStatsFilter(req.query as Record<string, any>);
+    if (!check.ok) {
+      return reply.status(400).send({ error: check.error, details: check.details });
+    }
+    return queryStatsHeatmap(check.filter);
+  });
+
+  protectedRoutes.get('/api/stats/breakdown', { preHandler: statsReadRateLimiter }, async (req, reply) => {
+    const check = parseStatsFilter(req.query as Record<string, any>);
+    if (!check.ok) {
+      return reply.status(400).send({ error: check.error, details: check.details });
+    }
+    return queryStatsBreakdown(check.filter);
+  });
+
+  protectedRoutes.get('/api/stats/quality', { preHandler: statsReadRateLimiter }, async (req, reply) => {
+    const check = parseStatsFilter(req.query as Record<string, any>);
+    if (!check.ok) {
+      return reply.status(400).send({ error: check.error, details: check.details });
+    }
+    const aiStatus = await getAiStatus().catch(() => null);
+    return queryStatsQuality(
+      check.filter,
+      aiStatus ? { online: aiStatus.online, enabled: aiStatus.enabled, sampleFps: aiStatus.sampleFps } : null
+    );
+  });
+
+  protectedRoutes.get('/api/stats/export.csv', { preHandler: statsReadRateLimiter }, async (req, reply) => {
+    const raw = req.query as Record<string, any>;
+    const check = parseStatsFilter(raw);
+    if (!check.ok) {
+      return reply.status(400).send({ error: check.error, details: check.details });
+    }
+    const limitSchema = z.coerce.number().int().min(1).max(config.STATS_MAX_EXPORT_ROWS).default(config.STATS_MAX_EXPORT_ROWS);
+    const parsedLimit = limitSchema.safeParse(raw?.limit ?? config.STATS_MAX_EXPORT_ROWS);
+    const rows = queryStatsCsvRows(check.filter, parsedLimit.success ? parsedLimit.data : config.STATS_MAX_EXPORT_ROWS);
+
+    const headers = [
+      'visit_id',
+      'camera_id',
+      'category',
+      'class_name',
+      'start_time_utc',
+      'end_time_utc',
+      'local_date',
+      'local_hour',
+      'duration_s',
+      'active_duration_s',
+      'event_count',
+      'max_confidence',
+      'avg_confidence',
+      'day_night',
+      'suppressed_static_sum',
+    ];
+    const escapeCsv = (v: unknown) => {
+      const s = v === null || v === undefined ? '' : String(v);
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const csvLines = [headers.join(',')];
+    for (const r of rows) {
+      csvLines.push(headers.map((h) => escapeCsv(r[h])).join(','));
+    }
+    const filename = `nvr_stats_${check.filter.fromUtc.slice(0, 10)}_${check.filter.toUtc.slice(0, 10)}.csv`;
+    reply.header('Content-Type', 'text/csv; charset=utf-8');
+    reply.header('Content-Disposition', `attachment; filename="${filename}"`);
+    return reply.send('\uFEFF' + csvLines.join('\n'));
+  });
+
+  protectedRoutes.delete('/api/stats', { preHandler: statsWriteRateLimiter }, async (req, reply) => {
+    const bodySchema = z.object({
+      confirm: z.literal('DELETE_STATS'),
+    });
+    const parsed = bodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.status(400).send({
+        error: 'Confirmación requerida: envía { "confirm": "DELETE_STATS" }.',
+      });
+    }
+    const result = deleteAllStats();
+    addLog('warn', 'Estadísticas agregadas borradas manualmente por el administrador.');
+    return result;
+  });
 });
 
 // ==========================================
@@ -740,7 +944,26 @@ if (fs.existsSync(frontendDist)) {
 // ==========================================
 
 export async function startServer() {
+  setKnownDayNightState(getDayNightState().state);
+  dayNightEvents.on('change', (data: any) => {
+    if (data?.state) setKnownDayNightState(data.state);
+  });
   closeOrphanedEvents();
+  initStatsEngine({
+    probeCoverage: async () => {
+      const [health, ai] = await Promise.all([
+        checkSystemHealth(),
+        getAiStatus().catch(() => null),
+      ]);
+      return {
+        cameraOnline: health.camera.online,
+        recorderActive: health.recorder.active,
+        aiEnabled: config.AI_ENABLED,
+        aiOnline: Boolean(ai?.online),
+        aiFps: ai?.live?.realFps && ai.live.realFps > 0 ? ai.live.realFps : undefined,
+      };
+    },
+  });
   initRecordingsWatcher();
   initRetentionScheduler();
   startMotionEngine();

@@ -1,0 +1,400 @@
+<section class="stats-container" aria-label="Panel de estadísticas del NVR">
+  <!-- Sticky Filter Bar -->
+  <div class="stats-filter-bar" role="region" aria-label="Filtros de estadísticas">
+    <div class="filter-group presets-group" role="group" aria-label="Rango rápido">
+      <button type="button" class="pill-btn" [class.active]="preset() === 'today'" (click)="selectPreset('today')">Hoy</button>
+      <button type="button" class="pill-btn" [class.active]="preset() === '7d'" (click)="selectPreset('7d')">7 d</button>
+      <button type="button" class="pill-btn" [class.active]="preset() === '30d'" (click)="selectPreset('30d')">30 d</button>
+      <button type="button" class="pill-btn" [class.active]="preset() === 'custom'" (click)="selectPreset('custom')">Personalizado</button>
+    </div>
+
+    @if (preset() === 'custom') {
+      <div class="filter-group dates-group">
+        <label>
+          <span>Desde</span>
+          <input type="date" [ngModel]="customFromDate()" (ngModelChange)="customFromDate.set($event); onFilterChanged()" />
+        </label>
+        <label>
+          <span>Hasta</span>
+          <input type="date" [ngModel]="customToDate()" (ngModelChange)="customToDate.set($event); onFilterChanged()" />
+        </label>
+      </div>
+    }
+
+    <div class="filter-group selects-group">
+      <label class="select-wrap" title="Cámara">
+        <span class="sr-only">Cámara</span>
+        <select [ngModel]="camera()" (ngModelChange)="camera.set($event); onFilterChanged()" aria-label="Filtrar por cámara">
+          <option value="">Todas las cámaras</option>
+          @for (cam of meta()?.cameras || ['c2l-y-a']; track cam) {
+            <option [value]="cam">📷 {{ cam }}</option>
+          }
+        </select>
+      </label>
+
+      <label class="select-wrap" title="Categoría">
+        <span class="sr-only">Categoría</span>
+        <select [ngModel]="category()" (ngModelChange)="onCategoryChanged($event)" aria-label="Filtrar por categoría">
+          <option value="">Todas las categorías</option>
+          <option value="persona">🧑 Persona</option>
+          <option value="animal">🐾 Animal</option>
+          <option value="vehiculo">🚗 Vehículo</option>
+        </select>
+      </label>
+
+      <label class="select-wrap" title="Clase específica">
+        <span class="sr-only">Clase</span>
+        <select [ngModel]="className()" (ngModelChange)="className.set($event); onFilterChanged()" aria-label="Filtrar por clase">
+          <option value="">Todas las clases</option>
+          <option value="persona">🧑 Persona</option>
+          <option value="gato">🐱 Gato</option>
+          <option value="perro">🐶 Perro</option>
+          <option value="auto">🚗 Auto</option>
+          <option value="moto">🏍️ Moto</option>
+          <option value="bicicleta">🚲 Bicicleta</option>
+        </select>
+      </label>
+
+      <label class="select-wrap" title="Día o noche">
+        <span class="sr-only">Modo día o noche</span>
+        <select [ngModel]="dayNight()" (ngModelChange)="dayNight.set($event); onFilterChanged()" aria-label="Filtrar día o noche">
+          <option value="">☀️/🌙 Día y Noche</option>
+          <option value="day">☀️ Solo Día</option>
+          <option value="night">🌙 Solo Noche</option>
+          <option value="unknown">⌛ Sin dato histórico</option>
+        </select>
+      </label>
+
+      <label class="select-wrap conf-select" title="Confianza mínima IA aplicada a apariciones">
+        <span>Conf. ≥ {{ (minConfidence() * 100).toFixed(0) }}%</span>
+        <input
+          type="range"
+          min="0"
+          max="0.90"
+          step="0.05"
+          [ngModel]="minConfidence()"
+          (ngModelChange)="minConfidence.set(+$event); onFilterChanged()"
+          aria-label="Confianza mínima"
+        />
+      </label>
+    </div>
+
+    <div class="filter-group actions-group">
+      <select [ngModel]="bucket()" (ngModelChange)="bucket.set($event); onFilterChanged()" aria-label="Resolución temporal">
+        <option value="hour">Por hora</option>
+        <option value="day">Por día</option>
+        <option value="week">Por semana</option>
+        <option value="month">Por mes</option>
+      </select>
+
+      <label class="toggle-chip">
+        <input type="checkbox" [ngModel]="comparePrevious()" (ngModelChange)="comparePrevious.set($event); onFilterChanged()" />
+        <span>vs ant.</span>
+      </label>
+
+      <label class="toggle-chip">
+        <input type="checkbox" [ngModel]="movingAvg() > 0" (ngModelChange)="movingAvg.set($event ? 3 : 0); onFilterChanged()" />
+        <span>Media móvil</span>
+      </label>
+
+      <button type="button" class="btn-action" (click)="copyShareUrl()" title="Copiar enlace con filtros">
+        🔗 {{ copiedMsg() || 'Copiar enlace' }}
+      </button>
+      <button type="button" class="btn-action" (click)="exportCsv()" title="Exportar visitas a CSV (sin imágenes)">
+        ⬇️ CSV
+      </button>
+      <button type="button" class="btn-action" (click)="loadAllStats()" title="Actualizar estadísticas">
+        🔄
+      </button>
+      <button type="button" class="btn-danger-outline" (click)="showDeleteModal.set(true)" title="Borrar agregados estadísticos">
+        🗑️
+      </button>
+    </div>
+  </div>
+
+  <!-- Honest Context & Metric Definition Banner -->
+  <div class="context-banner">
+    <div class="banner-left">
+      <span class="tz-pill">🕒 Zona: {{ timeZone() }}</span>
+      <span class="def-pill">
+        📏 Unidad: <b>Apariciones</b> (eventos de igual clase separados por &lt; {{ meta()?.visitGapSeconds || 120 }}s; sin tracking de identidad)
+      </span>
+    </div>
+    @if (deleteMessage()) {
+      <span class="notice-ok">{{ deleteMessage() }}</span>
+    }
+  </div>
+
+  <!-- Loading Skeleton -->
+  @if (loading()) {
+    <div class="skeleton-grid" aria-busy="true" aria-label="Cargando estadísticas">
+      <div class="kpi-row">
+        @for (i of [1,2,3,4,5]; track i) {
+          <div class="skeleton-card"></div>
+        }
+      </div>
+      <div class="skeleton-chart"></div>
+      <div class="two-col">
+        <div class="skeleton-chart"></div>
+        <div class="skeleton-chart"></div>
+      </div>
+    </div>
+  } @else if (errorMsg()) {
+    <div class="state-box error-box" role="alert">
+      <h4>⚠️ Error cargando estadísticas</h4>
+      <p>{{ errorMsg() }}</p>
+      <button type="button" class="btn-primary" (click)="loadAllStats()">Reintentar</button>
+    </div>
+  } @else if (summary()) {
+    @if (summary(); as s) {
+    <!-- KPI Row -->
+    <div class="kpi-row" role="region" aria-label="Indicadores principales de apariciones">
+      @for (kpi of [s.kpis.personas, s.kpis.gatos, s.kpis.perros, s.kpis.vehiculos]; track kpi.id) {
+        <article class="kpi-card" [style.border-top-color]="kpi.color">
+          <div class="kpi-header">
+            <span class="kpi-title">{{ kpi.symbol }} {{ kpi.label }}</span>
+            <span
+              class="delta-badge"
+              [class.up]="!kpi.comparison.lowSample && (kpi.comparison.deltaPct || 0) > 0"
+              [class.down]="!kpi.comparison.lowSample && (kpi.comparison.deltaPct || 0) < 0"
+              [class.low]="kpi.comparison.lowSample"
+              [title]="'Período actual: ' + kpi.visits + ' vs anterior: ' + kpi.comparison.previous"
+            >
+              {{ kpi.comparison.label }}
+            </span>
+          </div>
+          <div class="kpi-main">
+            <span class="kpi-value">{{ kpi.visits }}</span>
+            <span class="kpi-unit">apariciones</span>
+          </div>
+          <div class="kpi-sub">
+            <span>{{ kpi.events }} eventos IA</span>
+            <span>· Mediana {{ kpi.medianDurationS }} s</span>
+            @if (kpi.avgInterVisitS !== null) {
+              <span>· c/ {{ formatDurationHuman(kpi.avgInterVisitS) }}</span>
+            }
+          </div>
+          <div class="kpi-footer">Visto últ. vez: <b>{{ formatAgoHuman(kpi.lastSeenAgoS) }}</b></div>
+        </article>
+      }
+
+      <article class="kpi-card kpi-summary-card">
+        <div class="kpi-header">
+          <span class="kpi-title">📡 Cobertura y Mov.</span>
+          <span class="cov-badge" [class.warn]="s.coverage.coveragePct < 80">{{ s.coverage.coveragePct }}% activo</span>
+        </div>
+        <div class="kpi-main">
+          <span class="kpi-value">{{ s.totals.visits }}</span>
+          <span class="kpi-unit">apariciones tot.</span>
+        </div>
+        <div class="kpi-sub">
+          <span>{{ s.totals.motionEvents }} mov. totales</span>
+          <span>· {{ s.totals.legacyEvents }} legados</span>
+        </div>
+        <div class="kpi-footer">
+          {{ s.coverage.coveredHours }}h / {{ s.coverage.totalHours }}h · {{ s.coverage.gapCount }} huecos
+        </div>
+      </article>
+    </div>
+
+    @if (!hasAnyVisits()) {
+      <div class="state-box empty-box">
+        <h4>📊 Aún no hay apariciones clasificadas en este rango</h4>
+        <p>
+          Hay {{ s.totals.motionEvents }} eventos de movimiento totales ({{ s.totals.legacyEvents }} legados previos a IA).
+          Prueba ampliar el rango a 30 días o bajar el umbral de confianza mínima.
+        </p>
+        <button type="button" class="btn-primary" (click)="resetLowFilters()">Ver últimos 30 días (Conf. ≥ 0%)</button>
+      </div>
+    }
+
+    <!-- Main Timeseries -->
+    <div class="chart-card" role="region" aria-label="Serie temporal de apariciones">
+      <div class="card-head">
+        <div>
+          <h3>📈 Serie temporal de apariciones por categoría</h3>
+          <p class="card-hint">
+            Zonas grises indican sistema inactivo/sin cobertura. Haz clic en una barra para ver los eventos reales.
+          </p>
+        </div>
+        <span class="peak-badge">{{ formattedPeakSummary() }}</span>
+      </div>
+      <div #timeseriesChart class="echarts-box tall"></div>
+    </div>
+
+    <!-- Two-Column: Heatmap + Class/DayNight Breakdown -->
+    <div class="two-col">
+      <div class="chart-card" role="region" aria-label="Mapa de calor hora por día de la semana">
+        <div class="card-head">
+          <div>
+            <h3>🗓️ Mapa de calor (Hora × Día de semana)</h3>
+            <p class="card-hint">Patrón semanal en {{ timeZone() }}. Clic en celda para abrir esa hora en Eventos.</p>
+          </div>
+        </div>
+        <div #heatmapChart class="echarts-box med"></div>
+      </div>
+
+      <div class="chart-card" role="region" aria-label="Desglose por clase y distribución día/noche">
+        <div class="card-head">
+          <div>
+            <h3>🏷️ Desglose por clase y Día/Noche</h3>
+            <p class="card-hint">Colores consistentes con el overlay en vivo.</p>
+          </div>
+        </div>
+        <div class="split-charts">
+          <div #classBarChart class="echarts-box small"></div>
+          <div #dayNightChart class="echarts-box small"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Duration & Frequency -->
+    @if (breakdown(); as bd) {
+      <div class="two-col">
+        <div class="chart-card" role="region" aria-label="Distribución de duración de apariciones">
+          <div class="card-head">
+            <h3>⏱️ Distribución de duración de apariciones</h3>
+          </div>
+          <div #durationChart class="echarts-box small"></div>
+        </div>
+
+        <div class="chart-card" role="region" aria-label="Tabla de duración y frecuencia por clase">
+          <div class="card-head">
+            <h3>📊 Duración (mediana p50) e intervalo entre apariciones</h3>
+          </div>
+          <div class="table-wrap">
+            <table class="stats-table">
+              <thead>
+                <tr>
+                  <th>Clase</th>
+                  <th>Apariciones</th>
+                  <th>Mediana p50</th>
+                  <th>Media</th>
+                  <th>Máx.</th>
+                  <th>Pasa cada (prom.)</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (row of bd.durationStatsByClass; track row.className) {
+                  <tr>
+                    <td>
+                      <span class="class-chip" [style.border-color]="row.color">{{ row.symbol }} {{ row.label }}</span>
+                    </td>
+                    <td><b>{{ row.visitCount }}</b></td>
+                    <td>{{ row.medianDurationS }} s</td>
+                    <td>{{ row.avgDurationS }} s</td>
+                    <td>{{ row.maxDurationS }} s</td>
+                    <td>{{ formatDurationHuman(row.avgIntervalS) }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- Data Quality & System Health Panel -->
+    @if (quality(); as q) {
+      <div class="chart-card quality-panel" role="region" aria-label="Calidad del dato y salud del NVR">
+        <div class="card-head">
+          <div>
+            <h3>🩺 Calidad del dato, sesgos y salud del sistema</h3>
+            <p class="card-hint">Transparencia sobre cobertura, eventos legados pre-IA, supresión de estáticos y confianza del modelo.</p>
+          </div>
+          <button type="button" class="btn-help" (click)="toggleTooltip('defs')">
+            ℹ️ Definiciones métricas
+          </button>
+        </div>
+
+        @if (activeTooltipKey() === 'defs' && meta(); as m) {
+          <div class="defs-drawer">
+            <div><b>Detección:</b> {{ m.definitions.detection }}</div>
+            <div><b>Evento:</b> {{ m.definitions.event }}</div>
+            <div><b>Aparición / Visita:</b> {{ m.definitions.visit }}</div>
+            <div><b>Cobertura:</b> {{ m.definitions.coverage }}</div>
+          </div>
+        }
+
+        @if (q.petConfusionWarning.active) {
+          <div class="alert-warn">
+            ⚠️ <b>Advertencia gato/perro baja confianza:</b> {{ q.petConfusionWarning.message }}
+          </div>
+        }
+
+        <div class="quality-grid">
+          <div class="q-metric">
+            <span class="q-label">Cobertura real vs inferida</span>
+            <span class="q-val">{{ q.coverage.coveragePct }}% ({{ q.coverage.coveredHours }}h / {{ q.coverage.totalHours }}h)</span>
+            <span class="q-sub">{{ q.coverage.telemetryHours }}h telemetría · {{ q.coverage.inferredHours }}h inferidas</span>
+          </div>
+          <div class="q-metric">
+            <span class="q-label">Eventos con IA vs Legados</span>
+            <span class="q-val">{{ q.eventsBreakdown.aiTotal }} IA ({{ q.eventsBreakdown.aiRatioPct }}%)</span>
+            <span class="q-sub">{{ q.eventsBreakdown.legacyTotal }} sin clase · {{ q.eventsBreakdown.excludedByMinConfidence }} excluidos por conf.</span>
+          </div>
+          <div class="q-metric">
+            <span class="q-label">Estáticos suprimidos</span>
+            <span class="q-val">{{ q.eventsBreakdown.suppressedStaticCount }}</span>
+            <span class="q-sub">Autos estacionados filtrados (desde v1.2.0)</span>
+          </div>
+          <div class="q-metric">
+            <span class="q-label">Motor IA & Grabación</span>
+            <span class="q-val">{{ q.aiHealth.online ? '🟢 Online' : '🟡 Offline' }} · {{ q.aiHealth.sampleFps }} fps</span>
+            <span class="q-sub">~{{ q.storage.recordingEstimatedHours }}h grabadas · {{ formatBytes(q.storage.recordingsSizeBytes) }} ({{ q.storage.percentUsed }}% disco)</span>
+          </div>
+        </div>
+
+        <div class="quality-sub-row">
+          <div class="conf-dist">
+            <h4>Distribución de confianza IA</h4>
+            <div class="conf-bars">
+              @for (b of q.confidenceHistogram; track b.label) {
+                <div class="conf-bar-row">
+                  <span class="cb-lbl">{{ b.label }}</span>
+                  <div class="cb-track">
+                    <div
+                      class="cb-fill"
+                      [style.width.%]="q.eventsBreakdown.aiTotal > 0 ? (b.count / q.eventsBreakdown.aiTotal) * 100 : 0"
+                    ></div>
+                  </div>
+                  <span class="cb-cnt">{{ b.count }}</span>
+                </div>
+              }
+            </div>
+          </div>
+
+          <div class="milestones-list">
+            <h4>Hitos de comportamiento IA en histórico</h4>
+            @for (ms of q.milestones; track ms.version) {
+              <div class="milestone-item">
+                <span class="ms-ver">{{ ms.version }}</span>
+                <span class="ms-note">{{ ms.note }}</span>
+              </div>
+            }
+          </div>
+        </div>
+      </div>
+    }
+    }
+  }
+
+  <!-- Delete Stats Confirmation Modal -->
+  @if (showDeleteModal()) {
+    <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirmar borrado de estadísticas">
+      <div class="modal-box">
+        <h3>🗑️ Borrar estadísticas agregadas</h3>
+        <p>
+          Se eliminarán las tablas agregadas de <b>visitas, rollups horarios y cobertura</b> (sin borrar grabaciones ni eventos base).
+          Podrás reconstruirlas desde el histórico reiniciando o ejecutando reconciliación.
+        </p>
+        <div class="modal-actions">
+          <button type="button" class="btn-action" (click)="showDeleteModal.set(false)" [disabled]="deleteLoading()">Cancelar</button>
+          <button type="button" class="btn-danger" (click)="confirmDeleteStats()" [disabled]="deleteLoading()">
+            {{ deleteLoading() ? 'Borrando...' : 'Sí, borrar estadísticas' }}
+          </button>
+        </div>
+      </div>
+    </div>
+  }
+</section>

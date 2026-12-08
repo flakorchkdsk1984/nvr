@@ -5,12 +5,15 @@ import { config } from './config.js';
 import { addLog } from './logger.js';
 import { findRecordingForEvent, EventRecordingMatch } from './recordings.js';
 import { applyMigrations } from './migrations.js';
+import {
+  ALLOWED_AI_CATEGORIES,
+  ALLOWED_AI_CLASSES,
+  AiCategory,
+  AiClass,
+} from './taxonomy.js';
 
-export const ALLOWED_AI_CATEGORIES = ['persona', 'animal', 'vehiculo'] as const;
-export const ALLOWED_AI_CLASSES = ['persona', 'perro', 'gato', 'auto', 'moto', 'bicicleta'] as const;
-
-export type AiCategory = typeof ALLOWED_AI_CATEGORIES[number];
-export type AiClass = typeof ALLOWED_AI_CLASSES[number];
+export { ALLOWED_AI_CATEGORIES, ALLOWED_AI_CLASSES };
+export type { AiCategory, AiClass };
 
 export interface MotionEvent {
   id: number;
@@ -27,9 +30,45 @@ export interface MotionEvent {
   ai_bbox?: string | null;
   ai_detections?: string | null;
   ai_snapshot_path?: string | null;
+  camera_id?: string | null;
+  day_night?: string | null;
+  suppressed_static_count?: number | null;
+}
+
+type EventStatsHook = (db: DatabaseSync, eventId: number) => void;
+let eventStatsHook: EventStatsHook | null = null;
+let knownDayNightState: string | null = null;
+
+export function setEventStatsSyncHook(hook: EventStatsHook | null): void {
+  eventStatsHook = hook;
+}
+
+export function setKnownDayNightState(state: string): void {
+  if (state === 'day' || state === 'night' || state === 'unknown') {
+    knownDayNightState = state;
+  }
+}
+
+export function getKnownDayNightState(): string | null {
+  if (knownDayNightState) return knownDayNightState;
+  try {
+    const file = path.join(config.DATA_DIR, 'daynight_state.json');
+    if (fs.existsSync(file)) {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (parsed?.state === 'day' || parsed?.state === 'night' || parsed?.state === 'unknown') {
+        knownDayNightState = parsed.state;
+        return knownDayNightState;
+      }
+    }
+  } catch {}
+  return null;
 }
 
 let dbInstance: DatabaseSync | null = null;
+
+export function getEventsDb(): DatabaseSync {
+  return getDb();
+}
 
 function getDb(): DatabaseSync {
   if (dbInstance) return dbInstance;
@@ -78,13 +117,15 @@ export function recordMotionStart(
 ): MotionEvent {
   const db = getDb();
   const nowIso = new Date().toISOString();
+  const cameraId = config.AI_CAMERA_ID || 'c2l-y-a';
+  const dayNight = getKnownDayNightState();
 
   const insertStmt = db.prepare(`
-    INSERT INTO motion_events (start_time, end_time, duration_s, score, snapshot_path, source, created_at)
-    VALUES (?, NULL, 0, ?, NULL, ?, ?)
+    INSERT INTO motion_events (start_time, end_time, duration_s, score, snapshot_path, source, created_at, camera_id, day_night, suppressed_static_count)
+    VALUES (?, NULL, 0, ?, NULL, ?, ?, ?, ?, 0)
   `);
 
-  const result = insertStmt.run(nowIso, score, source, nowIso);
+  const result = insertStmt.run(nowIso, score, source, nowIso, cameraId, dayNight);
   const id = Number(result.lastInsertRowid);
 
   let snapshotPath: string | null = null;
@@ -111,6 +152,9 @@ export function recordMotionStart(
     snapshot_path: snapshotPath,
     source,
     created_at: nowIso,
+    camera_id: cameraId,
+    day_night: dayNight,
+    suppressed_static_count: 0,
   };
 }
 
@@ -134,6 +178,14 @@ export function recordMotionEnd(id: number, maxScore?: number): MotionEvent | nu
   `);
   updateStmt.run(endIso, durationS, finalScore, id);
 
+  if (eventStatsHook) {
+    try {
+      eventStatsHook(db, id);
+    } catch (err: any) {
+      addLog('warn', `No se pudo sincronizar estadísticas del evento ${id}: ${err.message}`);
+    }
+  }
+
   return {
     ...row,
     end_time: endIso,
@@ -144,6 +196,9 @@ export function recordMotionEnd(id: number, maxScore?: number): MotionEvent | nu
 
 export interface EventsFilterQuery {
   date?: string;
+  from?: string;
+  to?: string;
+  dayNight?: string;
   limit?: number;
   category?: string;
   aiClass?: string;
@@ -152,6 +207,9 @@ export interface EventsFilterQuery {
 
 function buildEventFilterSql(filters: {
   date?: string;
+  from?: string;
+  to?: string;
+  dayNight?: string;
   category?: string;
   aiClass?: string;
   minConfidence?: number;
@@ -163,6 +221,21 @@ function buildEventFilterSql(filters: {
   if (filters.date && /^\d{4}-\d{2}-\d{2}$/.test(filters.date)) {
     whereConditions.push('start_time LIKE ?');
     params.push(`${filters.date}%`);
+  }
+
+  if (filters.from) {
+    whereConditions.push('start_time >= ?');
+    params.push(filters.from);
+  }
+
+  if (filters.to) {
+    whereConditions.push('start_time < ?');
+    params.push(filters.to);
+  }
+
+  if (filters.dayNight && (filters.dayNight === 'day' || filters.dayNight === 'night')) {
+    whereConditions.push('day_night = ?');
+    params.push(filters.dayNight);
   }
 
   if (filters.category && (ALLOWED_AI_CATEGORIES as readonly string[]).includes(filters.category)) {
@@ -225,6 +298,9 @@ export function updateEventAiMetadata(
     aiDetections: any[];
     rawSnapshotBuf?: Buffer;
     annotatedSnapshotBuf?: Buffer;
+    cameraId?: string;
+    dayNight?: string;
+    suppressedStaticDelta?: number;
   }
 ): MotionEvent | null {
   const db = getDb();
@@ -272,6 +348,10 @@ export function updateEventAiMetadata(
 
   const bboxJson = JSON.stringify(data.aiBbox);
   const detsJson = JSON.stringify(data.aiDetections);
+  const cameraId = data.cameraId || existing.camera_id || config.AI_CAMERA_ID || 'c2l-y-a';
+  const dayNight = data.dayNight || existing.day_night || getKnownDayNightState();
+  const suppressedDelta = Math.max(0, Math.round(Number(data.suppressedStaticDelta) || 0));
+  const nextSuppressed = Math.max(0, Number(existing.suppressed_static_count) || 0) + suppressedDelta;
 
   db.prepare(`
     UPDATE motion_events
@@ -281,7 +361,10 @@ export function updateEventAiMetadata(
         ai_bbox = ?,
         ai_detections = ?,
         snapshot_path = ?,
-        ai_snapshot_path = ?
+        ai_snapshot_path = ?,
+        camera_id = ?,
+        day_night = ?,
+        suppressed_static_count = ?
     WHERE id = ?
   `).run(
     data.aiClass,
@@ -291,10 +374,52 @@ export function updateEventAiMetadata(
     detsJson,
     rawSnapPath,
     aiSnapPath,
+    cameraId,
+    dayNight,
+    nextSuppressed,
     id
   );
 
+  if (existing.end_time && eventStatsHook) {
+    try {
+      eventStatsHook(db, id);
+    } catch (err: any) {
+      addLog('warn', `No se pudo resincronizar estadísticas del evento ${id}: ${err.message}`);
+    }
+  }
+
   return getEventById(id);
+}
+
+export function recordEventSuppressedStatic(
+  id: number,
+  suppressedCount: number,
+  dayNight?: string,
+  cameraId?: string
+): void {
+  const delta = Math.max(0, Math.round(Number(suppressedCount) || 0));
+  if (delta <= 0) return;
+  const db = getDb();
+  const existing = getEventById(id);
+  if (!existing) return;
+
+  const resolvedCam = cameraId || existing.camera_id || config.AI_CAMERA_ID || 'c2l-y-a';
+  const resolvedDn = dayNight || existing.day_night || getKnownDayNightState();
+  const nextSuppressed = Math.max(0, Number(existing.suppressed_static_count) || 0) + delta;
+
+  db.prepare(`
+    UPDATE motion_events
+    SET suppressed_static_count = ?,
+        day_night = COALESCE(day_night, ?),
+        camera_id = COALESCE(camera_id, ?)
+    WHERE id = ?
+  `).run(nextSuppressed, resolvedDn, resolvedCam, id);
+
+  if (existing.end_time && eventStatsHook) {
+    try {
+      eventStatsHook(db, id);
+    } catch {}
+  }
 }
 
 export function getEventById(id: number): MotionEvent | null {
@@ -307,6 +432,9 @@ export function getEventById(id: number): MotionEvent | null {
 export function closeOrphanedEvents(): number {
   try {
     const db = getDb();
+    const orphaned = db
+      .prepare(`SELECT id FROM motion_events WHERE end_time IS NULL`)
+      .all() as Array<{ id: number }>;
     const stmt = db.prepare(`
       UPDATE motion_events
       SET end_time = start_time,
@@ -316,6 +444,13 @@ export function closeOrphanedEvents(): number {
     const res = stmt.run();
     const closed = Number(res.changes);
     if (closed > 0) {
+      if (eventStatsHook) {
+        for (const row of orphaned) {
+          try {
+            eventStatsHook(db, row.id);
+          } catch {}
+        }
+      }
       addLog('info', `Se cerraron ${closed} evento(s) huérfano(s) abiertos antes del reinicio del servidor.`);
     }
     return closed;
@@ -382,6 +517,9 @@ export interface TimelineQuery {
   limit?: number;
   sort?: 'asc' | 'desc';
   date?: string;
+  from?: string;
+  to?: string;
+  dayNight?: string;
   search?: string;
   category?: string;
   aiClass?: string;
@@ -425,6 +563,9 @@ export function getTimelineEvents(query: TimelineQuery = {}): TimelineResult {
 
   const { whereClause, params } = buildEventFilterSql({
     date: query.date,
+    from: query.from,
+    to: query.to,
+    dayNight: query.dayNight,
     search: query.search,
     category: query.category,
     aiClass: query.aiClass,

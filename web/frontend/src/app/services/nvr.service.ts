@@ -19,6 +19,13 @@ import {
   TimelinePagination,
   TimelineResponse,
   EventRecordingMatch,
+  StatsMetaResponse,
+  StatsSummaryResponse,
+  StatsTimeseriesResponse,
+  StatsHeatmapResponse,
+  StatsBreakdownResponse,
+  StatsQualityResponse,
+  StatsBucket,
 } from '../models/nvr.models';
 
 @Injectable({
@@ -357,13 +364,18 @@ export class NvrService {
     date?: string,
     search?: string,
     category?: string,
-    minConfidence?: number
+    minConfidence?: number,
+    extra?: { from?: string; to?: string; aiClass?: string; dayNight?: 'day' | 'night' }
   ): Observable<TimelineResponse> {
     this.timelineLoading.set(true);
     const params: string[] = [`page=${page}`, `limit=${limit}`, `sort=${sort}`];
     if (date) params.push(`date=${encodeURIComponent(date)}`);
     if (search) params.push(`search=${encodeURIComponent(search)}`);
     if (category) params.push(`category=${encodeURIComponent(category)}`);
+    if (extra?.aiClass) params.push(`class=${encodeURIComponent(extra.aiClass)}`);
+    if (extra?.from) params.push(`from=${encodeURIComponent(extra.from)}`);
+    if (extra?.to) params.push(`to=${encodeURIComponent(extra.to)}`);
+    if (extra?.dayNight) params.push(`dayNight=${encodeURIComponent(extra.dayNight)}`);
     if (minConfidence && minConfidence > 0) params.push(`minConfidence=${minConfidence}`);
     const url = `/api/timeline?${params.join('&')}`;
 
@@ -378,6 +390,79 @@ export class NvrService {
         throw err;
       })
     );
+  }
+
+  // Statistics & Analytics (v1.4.0)
+  private buildStatsParams(filter: {
+    fromUtc?: string;
+    toUtc?: string;
+    camera?: string;
+    category?: string;
+    className?: string;
+    minConfidence?: number;
+    dayNight?: string;
+  }): URLSearchParams {
+    const p = new URLSearchParams();
+    if (filter.fromUtc && filter.toUtc) {
+      p.set('from', filter.fromUtc);
+      p.set('to', filter.toUtc);
+    }
+    if (filter.camera) p.set('camera', filter.camera);
+    if (filter.category) p.set('category', filter.category);
+    if (filter.className) p.set('class', filter.className);
+    if (filter.minConfidence !== undefined && filter.minConfidence > 0) {
+      p.set('minConfidence', filter.minConfidence.toFixed(2));
+    }
+    if (filter.dayNight) p.set('dayNight', filter.dayNight);
+    return p;
+  }
+
+  fetchStatsMeta(): Observable<StatsMetaResponse> {
+    return this.http.get<StatsMetaResponse>('/api/stats/meta');
+  }
+
+  fetchStatsSummary(filter: any): Observable<StatsSummaryResponse> {
+    const q = this.buildStatsParams(filter).toString();
+    return this.http.get<StatsSummaryResponse>(`/api/stats/summary?${q}`);
+  }
+
+  fetchStatsTimeseries(
+    filter: any,
+    bucket: StatsBucket,
+    compare: 'previous' | 'none',
+    movingAvg: number
+  ): Observable<StatsTimeseriesResponse> {
+    const p = this.buildStatsParams(filter);
+    p.set('bucket', bucket);
+    p.set('compare', compare);
+    p.set('movingAvg', String(movingAvg));
+    return this.http.get<StatsTimeseriesResponse>(`/api/stats/timeseries?${p.toString()}`);
+  }
+
+  fetchStatsHeatmap(filter: any): Observable<StatsHeatmapResponse> {
+    const q = this.buildStatsParams(filter).toString();
+    return this.http.get<StatsHeatmapResponse>(`/api/stats/heatmap?${q}`);
+  }
+
+  fetchStatsBreakdown(filter: any): Observable<StatsBreakdownResponse> {
+    const q = this.buildStatsParams(filter).toString();
+    return this.http.get<StatsBreakdownResponse>(`/api/stats/breakdown?${q}`);
+  }
+
+  fetchStatsQuality(filter: any): Observable<StatsQualityResponse> {
+    const q = this.buildStatsParams(filter).toString();
+    return this.http.get<StatsQualityResponse>(`/api/stats/quality?${q}`);
+  }
+
+  getStatsExportCsvUrl(filter: any): string {
+    const q = this.buildStatsParams(filter).toString();
+    return `/api/stats/export.csv?${q}`;
+  }
+
+  deleteAllStats(): Observable<{ cleared: boolean; clearedAt: string }> {
+    return this.http.delete<{ cleared: boolean; clearedAt: string }>('/api/stats', {
+      body: { confirm: 'DELETE_STATS' },
+    });
   }
 
   fetchEventRecording(id: number): Observable<EventRecordingMatch & { eventId: number }> {

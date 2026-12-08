@@ -5,7 +5,12 @@ import { addLog } from './logger.js';
 import { getMotionEngine } from './motion.js';
 import { getLiveSnapshotBuffer } from './system.js';
 import { getDayNightState } from './daynight.js';
-import { getEventById, MotionEvent, updateEventAiMetadata } from './events.js';
+import {
+  getEventById,
+  MotionEvent,
+  recordEventSuppressedStatic,
+  updateEventAiMetadata,
+} from './events.js';
 
 export interface AiDetection {
   camera_id: string;
@@ -472,12 +477,25 @@ class AiEngineBridge {
         timeoutMs: 2500,
       });
 
-      if (data.status !== 'ok' || !Array.isArray(data.detections) || data.detections.length === 0) {
+      const suppressedCount = Math.max(0, Math.round(Number(data.suppressed_static_count) || 0));
+      if (data.status !== 'ok') {
+        return;
+      }
+
+      if (!Array.isArray(data.detections) || data.detections.length === 0) {
+        if (suppressedCount > 0) {
+          recordEventSuppressedStatic(eventId, suppressedCount, dayNight, config.AI_CAMERA_ID);
+        }
         return;
       }
 
       const best = pickBestDetection(data.detections);
-      if (!best) return;
+      if (!best) {
+        if (suppressedCount > 0) {
+          recordEventSuppressedStatic(eventId, suppressedCount, dayNight, config.AI_CAMERA_ID);
+        }
+        return;
+      }
 
       const existing = getEventById(eventId);
       if (!existing) return;
@@ -493,6 +511,9 @@ class AiEngineBridge {
       const cooldownMs = Math.max(0, config.AI_CLASS_COOLDOWN_S * 1000);
       const nowMs = Date.now();
       if (!shouldUpdateWithCooldown(best, currentBest, this.classCooldowns, nowMs, cooldownMs)) {
+        if (suppressedCount > 0) {
+          recordEventSuppressedStatic(eventId, suppressedCount, dayNight, config.AI_CAMERA_ID);
+        }
         return;
       }
 
@@ -508,6 +529,9 @@ class AiEngineBridge {
         aiDetections: data.detections.slice(0, 10),
         rawSnapshotBuf: snap.buffer,
         annotatedSnapshotBuf: annotatedBuf,
+        cameraId: config.AI_CAMERA_ID,
+        dayNight,
+        suppressedStaticDelta: suppressedCount,
       });
 
       if (updated) {

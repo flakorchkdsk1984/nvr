@@ -20,6 +20,9 @@
           <span class="badge-alert-dot pulse-red"></span>
         }
       </button>
+      <button class="nav-btn" [class.active]="activeTab() === 'stats'" (click)="selectTab('stats')">
+        <span class="icon">📊</span> Estadísticas
+      </button>
       <button class="nav-btn" [class.active]="activeTab() === 'system'" (click)="selectTab('system')">
         <span class="icon">⚙️</span> Sistema
       </button>
@@ -1103,7 +1106,13 @@
               />
             </div>
 
-            @if (timelineDateFilter() || timelineSearchFilter() || timelineCategoryFilter()) {
+            @if (timelineDrilldownLabel()) {
+              <span class="badge-model" title="Filtro aplicado desde Estadísticas">
+                📊 {{ timelineDrilldownLabel() }}
+              </span>
+            }
+
+            @if (timelineDateFilter() || timelineSearchFilter() || timelineCategoryFilter() || timelineFromUtcFilter() || timelineClassFilter()) {
               <button class="btn-clear-filter" (click)="clearTimelineFilters()" title="Limpiar filtros">
                 ✕ Limpiar
               </button>
@@ -1548,6 +1557,22 @@
           </div>
         }
       </div>
+    }
+
+    <!-- 3B. STATISTICS & ANALYTICS VIEW (Dynamic Lazy-Loaded Chunk) -->
+    @if (activeTab() === 'stats') {
+      @if (statsChunkLoading()) {
+        <div class="timeline-loading-box">
+          <span class="spinner"></span>
+          <p>Cargando módulo de estadísticas y gráficos...</p>
+        </div>
+      } @else if (statsChunkError()) {
+        <div class="no-events-box">
+          <h4>⚠️ {{ statsChunkError() }}</h4>
+          <button class="btn-refresh-events" (click)="selectTab('stats')">Reintentar</button>
+        </div>
+      }
+      <ng-container #statsHost></ng-container>
     }
 
     <!-- 4. SYSTEM & STORAGE -->
