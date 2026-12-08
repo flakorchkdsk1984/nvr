@@ -234,3 +234,233 @@ export interface RecorderStatus {
   currentSegment?: string;
   prerollBufferCount: number;
 }
+
+export type StatsBucket = 'hour' | 'day' | 'week' | 'month';
+
+export interface StatsCategoryMeta {
+  id: 'persona' | 'animal' | 'vehiculo';
+  label: string;
+  color: string;
+  symbol: string;
+}
+
+export interface StatsClassMeta {
+  id: 'persona' | 'perro' | 'gato' | 'auto' | 'moto' | 'bicicleta';
+  category: 'persona' | 'animal' | 'vehiculo';
+  label: string;
+  pluralLabel: string;
+  color: string;
+  symbol: string;
+}
+
+export interface StatsMilestone {
+  version: string;
+  timestampUtc: string;
+  label: string;
+  note: string;
+  bucketKey?: string;
+}
+
+export interface StatsMetaResponse {
+  schemaVersion: string;
+  appBuild: string;
+  timeZone: string;
+  visitGapSeconds: number;
+  retentionDays: number;
+  minConfidenceDefault: number;
+  smallSampleMin: number;
+  maxRangeDays: number;
+  maxExportRows: number;
+  cameras: string[];
+  categories: StatsCategoryMeta[];
+  classes: StatsClassMeta[];
+  milestones: StatsMilestone[];
+  dataRange: {
+    earliestUtc: string | null;
+    latestUtc: string | null;
+    totalEvents: number;
+  };
+  definitions: {
+    detection: string;
+    event: string;
+    visit: string;
+    coverage: string;
+  };
+}
+
+export interface StatsComparison {
+  current: number;
+  previous: number;
+  deltaAbs: number;
+  deltaPct: number | null;
+  lowSample: boolean;
+  label: string;
+}
+
+export interface StatsKpiCard {
+  id: string;
+  label: string;
+  color: string;
+  symbol: string;
+  visits: number;
+  events: number;
+  comparison: StatsComparison;
+  medianDurationS: number;
+  avgInterVisitS: number | null;
+  lastSeenUtc: string | null;
+  lastSeenAgoS: number | null;
+}
+
+export interface StatsSummaryResponse {
+  range: { fromUtc: string; toUtc: string; prevFromUtc: string; prevToUtc: string };
+  totals: {
+    visits: number;
+    visitsComparison: StatsComparison;
+    motionEvents: number;
+    aiEventsAllConfidence: number;
+    aiEventsFiltered: number;
+    legacyEvents: number;
+    suppressedStaticCount: number;
+  };
+  kpis: {
+    personas: StatsKpiCard;
+    gatos: StatsKpiCard;
+    perros: StatsKpiCard;
+    vehiculos: StatsKpiCard;
+  };
+  coverage: {
+    coveragePct: number;
+    coveredHours: number;
+    totalHours: number;
+    gapCount: number;
+    inferredHours: number;
+    telemetryHours: number;
+  };
+}
+
+export interface StatsTimeseriesPoint {
+  key: string;
+  label: string;
+  startUtc: string;
+  endUtc: string;
+  persona: number;
+  animal: number;
+  vehiculo: number;
+  totalVisits: number;
+  legacyEvents: number;
+  aiEvents: number;
+  coveredPct: number;
+  inactive: boolean;
+  previousVisits: number | null;
+  movingAvg: number | null;
+}
+
+export interface StatsTimeseriesResponse {
+  bucket: StatsBucket;
+  timeZone: string;
+  points: StatsTimeseriesPoint[];
+  gaps: Array<{ startUtc: string; endUtc: string; durationHours: number }>;
+  milestones: StatsMilestone[];
+}
+
+export interface StatsHeatmapResponse {
+  cells: Array<{ dow: number; hour: number; visits: number; events: number }>;
+  maxVisits: number;
+  peakCell: { dow: number; hour: number; visits: number } | null;
+  peakHour: number | null;
+  peakDow: number | null;
+  totalsByDow: number[];
+  totalsByHour: number[];
+}
+
+export interface StatsBreakdownResponse {
+  byClass: Array<{
+    className: string;
+    category: string;
+    label: string;
+    color: string;
+    symbol: string;
+    visits: number;
+    events: number;
+    avgConfidence: number | null;
+  }>;
+  byCategory: Array<{
+    category: string;
+    label: string;
+    color: string;
+    symbol: string;
+    visits: number;
+    events: number;
+  }>;
+  byDayNight: Array<{
+    mode: string;
+    label: string;
+    visits: number;
+    aiEvents: number;
+    motionEvents: number;
+  }>;
+  byCamera: Array<{
+    cameraId: string;
+    visits: number;
+    motionEvents: number;
+    aiEvents: number;
+  }>;
+  durationDistribution: Array<{ label: string; count: number }>;
+  durationStatsByClass: Array<{
+    className: string;
+    label: string;
+    color: string;
+    symbol: string;
+    visitCount: number;
+    medianDurationS: number;
+    avgDurationS: number;
+    maxDurationS: number;
+    medianIntervalS: number | null;
+    avgIntervalS: number | null;
+  }>;
+}
+
+export interface StatsQualityResponse {
+  coverage: {
+    totalHours: number;
+    coveredHours: number;
+    coveragePct: number;
+    telemetryHours: number;
+    inferredHours: number;
+    avgAiFps: number | null;
+    aiOnlinePct: number;
+    gaps: Array<{ startUtc: string; endUtc: string; durationHours: number }>;
+  };
+  eventsBreakdown: {
+    motionTotal: number;
+    aiTotal: number;
+    legacyTotal: number;
+    aiRatioPct: number;
+    legacyRatioPct: number;
+    excludedByMinConfidence: number;
+    suppressedStaticCount: number;
+  };
+  confidenceHistogram: Array<{ label: string; count: number }>;
+  petConfusionWarning: {
+    active: boolean;
+    lowConfidencePetEvents: number;
+    totalPetEvents: number;
+    message: string;
+  };
+  aiHealth: {
+    enabled: boolean;
+    online: boolean;
+    sampleFps: number;
+    historicalAvgFps: number | null;
+    aiOnlinePct: number;
+  };
+  storage: {
+    recordingsSizeBytes: number;
+    totalSegments: number;
+    recordingEstimatedHours: number;
+    percentUsed: number;
+    retentionDays: number;
+    statsRetentionDays: number;
+  };
+  milestones: StatsMilestone[];
+}

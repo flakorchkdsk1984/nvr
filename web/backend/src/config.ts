@@ -85,7 +85,29 @@ const ConfigSchema = z.object({
   AI_LIVE_IDLE_TIMEOUT_S: z.coerce.number().min(5).max(120).default(20),
   AI_LIVE_OVERLAY_DELAY_MS: z.coerce.number().min(0).max(5000).default(350),
   AI_LIVE_BOX_TTL_MS: z.coerce.number().min(200).max(5000).default(750),
-  APP_BUILD: z.string().default('v1.3.0-live'),
+
+  // Statistics & Analytics (v1.4.0)
+  STATS_TZ: z
+    .string()
+    .default('America/Santiago')
+    .refine((tz) => {
+      try {
+        Intl.DateTimeFormat(undefined, { timeZone: tz });
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'Zona horaria IANA inválida para STATS_TZ'),
+  STATS_VISIT_GAP_S: z.coerce.number().int().min(10).max(3600).default(120),
+  STATS_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(365),
+  STATS_MIN_CONF_DEFAULT: z.coerce.number().min(0).max(1).default(0.4),
+  STATS_SMALL_SAMPLE_MIN: z.coerce.number().int().min(1).max(100).default(5),
+  STATS_CACHE_TTL_S: z.coerce.number().int().min(0).max(300).default(15),
+  STATS_MAX_RANGE_DAYS: z.coerce.number().int().min(1).max(1095).default(366),
+  STATS_LEGACY_GAP_HOURS: z.coerce.number().min(0.25).max(24).default(1),
+  STATS_MAX_EXPORT_ROWS: z.coerce.number().int().min(100).max(50000).default(10000),
+
+  APP_BUILD: z.string().default('v1.4.0'),
 });
 
 const parsed = ConfigSchema.safeParse(process.env);

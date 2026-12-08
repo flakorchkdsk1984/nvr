@@ -30,3 +30,10 @@ Este documento registra la versión exacta, origen, hash de verificación y lice
 | `D-FINE-N` (USTC) | Apache-2.0 | Latencia alta en CPU AVX2 Haswell (181.8 ms) y menor recall en escenas nocturnas/urbanas reales. |
 | `YOLOX-Nano` | Apache-2.0 | Latencia excelente (30.1 ms), pero menor precisión en escenas nocturnas con baja iluminación respecto a `YOLOX-Tiny`. |
 | `YOLOX-S` | Apache-2.0 | Latencia demasiado alta para CPU (329.1 ms/frame). |
+
+## 4. Visualización Frontend (`web/frontend/package.json`)
+
+| Paquete | Versión | Licencia | Uso y Carga |
+| :--- | :--- | :--- | :--- |
+| `echarts` (Apache ECharts) | `6.1.0` | **Apache-2.0** | Gráficos de serie temporal, mapa de calor, barras horizontales y donut vía imports tree-shakeables (`echarts/core`) en chunk lazy (`@defer`). |
+| `zrender` | `6.1.0` | **BSD-3-Clause** | Motor Canvas 2D subyacente de Apache ECharts (dependencia transitiva). |
