@@ -28,6 +28,7 @@ import {
   LiveDetectionTracker,
   computeEffectiveBoxTtlMs,
   computeRenderedMediaRect,
+  computeSyncedOverlayDelayMs,
   renderLiveDetectionsOnCanvas,
   validateLiveAiFramePayload,
   validateLiveAiStatusPayload,
@@ -138,9 +139,10 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
   private lastDrawnCssW = 0;
   private lastDrawnCssH = 0;
   private lastDrawnDpr = 0;
+  private mseCurrentLatencyMs = 0;
 
   // System Config (Camera IP, Recordings dir, etc.)
-  configCameraHost = '192.168.1.40';
+  configCameraHost = '';
   configCameraPort = 80;
   configRecordingsDir = '/home/chkdsk/c2l_nvr/recordings';
   configRetentionDays = 7;
@@ -751,12 +753,12 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
             this.liveAiEffectiveFps = frameMsg.effective_fps;
           }
 
-          const effectiveDelay =
-            this.streamMode() === 'hls'
-              ? Math.max(this.liveAiDelayMs(), 1500)
-              : this.streamMode() === 'snapshot'
-                ? 0
-                : this.liveAiDelayMs();
+          const effectiveDelay = computeSyncedOverlayDelayMs(
+            this.streamMode(),
+            this.liveAiDelayMs(),
+            this.mseCurrentLatencyMs,
+            frameMsg.pipeline_age_ms ?? frameMsg.inference_ms
+          );
 
           this.liveAiTracker.enqueueFrame(frameMsg, performance.now(), effectiveDelay);
 
@@ -1002,6 +1004,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
                   const start = sb.buffered.start(0);
                   const current = video.currentTime;
                   const latency = Math.max(0, end - current);
+                  this.mseCurrentLatencyMs = latency * 1000;
 
                   this.liveStats.set({
                     status: 'En vivo (MSE Fluido)',
@@ -1014,12 +1017,12 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
                     video.play().catch(() => {});
                   }
 
-                  // Latency catch-up: smooth and steady!
-                  if (current < start || latency > 3.0) {
+                  // Latency catch-up: keep MSE tight so live overlay stays locked to motion
+                  if (current < start || latency > 1.8) {
                     // Far behind: seek close to the live edge
                     video.currentTime = Math.max(start, end - 0.2);
                     video.playbackRate = 1.0;
-                  } else if (latency > 0.8) {
+                  } else if (latency > 0.45) {
                     // Slightly behind: speed up gently by 6% without stutter
                     video.playbackRate = 1.06;
                   } else {
@@ -1124,6 +1127,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
 
   destroyLiveStream() {
     this.stopSnapshotLoop();
+    this.mseCurrentLatencyMs = 0;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

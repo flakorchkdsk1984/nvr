@@ -28,7 +28,7 @@
     <div class="header-status">
       <!-- Camera Status Badge -->
       @if (nvr.health()?.camera?.online) {
-        <span class="status-badge online" title="Cámara 192.168.1.40 Online">
+        <span class="status-badge online" [title]="'Cámara ' + (nvr.health()?.camera?.host || '') + ' Online'">
           <span class="dot"></span> Cámara OK ({{ nvr.health()?.camera?.responseTimeMs }}ms)
         </span>
       } @else {
@@ -1602,7 +1602,7 @@
             <div class="form-row">
               <div class="form-group">
                 <label for="camIp">IP de la Cámara</label>
-                <input id="camIp" type="text" [(ngModel)]="configCameraHost" name="camIp" placeholder="192.168.1.40" required />
+                <input id="camIp" type="text" [(ngModel)]="configCameraHost" name="camIp" placeholder="CAMERA_HOST (desde .env)" required />
               </div>
               <div class="form-group">
                 <label for="camPort">Puerto HTTP</label>

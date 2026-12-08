@@ -6,6 +6,7 @@ import {
   computeSafeLabelPosition,
   computeIoU,
   computeEffectiveBoxTtlMs,
+  computeSyncedOverlayDelayMs,
   LiveDetectionTracker,
   validateLiveAiFramePayload,
 } from './live-overlay.utils.ts';
@@ -129,10 +130,17 @@ describe('Live Overlay Geometry, OSD Avoidance, Tracker TTL & Validation', () =>
     assert.strictEqual(fastWalkBoxes.length, 1);
     assert.strictEqual(fastWalkBoxes[0].id, personTrackId);
 
-    // Dynamic TTL extends smoothly at low fps so boxes do not vanish between samples
+    // Dynamic TTL extends moderately at low fps without leaving boxes frozen for 2s
     assert.strictEqual(computeEffectiveBoxTtlMs(750, 4, 4), 750);
     assert.strictEqual(computeEffectiveBoxTtlMs(750, 2, 2), 1100);
-    assert.strictEqual(computeEffectiveBoxTtlMs(750, 0.7, 2), 2000);
+    assert.strictEqual(computeEffectiveBoxTtlMs(750, 0.7, 2), 1100);
+
+    // Synced MSE delay aligns real player latency minus AI pipeline age + manual trim
+    assert.strictEqual(computeSyncedOverlayDelayMs('mse', 350, 600, 220), 380);
+    assert.strictEqual(computeSyncedOverlayDelayMs('mse', 350, 150, 230), 0);
+    assert.strictEqual(computeSyncedOverlayDelayMs('mse', 550, 600, 220), 580);
+    assert.strictEqual(computeSyncedOverlayDelayMs('snapshot', 350, 500, 200), 0);
+    assert.strictEqual(computeSyncedOverlayDelayMs('hls', 350, 500, 200), 1500);
 
     // After TTL (750ms after 1850ms => 2601ms) -> box expires automatically (never frozen)
     const expired = tracker.getRenderableBoxes(2601, 750, true);

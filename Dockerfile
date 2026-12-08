@@ -1,6 +1,6 @@
 # ==============================================================================
 # Multi-stage Dockerfile for C2L NVR Suite
-# Camera: EseeCloud PTZ C2L-Y-A (192.168.1.40)
+# Camera: EseeCloud PTZ C2L-Y-A (IP configurada vía CAMERA_HOST en .env)
 # ==============================================================================
 
 # ------------------------------------------------------------------------------
@@ -68,7 +68,8 @@ WORKDIR /app
 COPY --from=backend-builder /build/backend/dist /app/web/backend/dist
 COPY --from=frontend-builder /build/frontend/dist /app/web/frontend/dist
 
-# Copy recorder script and entrypoint (sanitizing CRLF line endings)
+# Copy go2rtc template, recorder script and entrypoint (sanitizing CRLF line endings)
+COPY go2rtc.yaml.template /app/go2rtc.yaml.template
 COPY scripts/recorder.sh /app/scripts/recorder.sh
 COPY docker-entrypoint.sh /app/docker-entrypoint.sh
 RUN sed -i 's/\r$//' /app/scripts/recorder.sh /app/docker-entrypoint.sh && \

@@ -1,9 +1,10 @@
+# Plantilla parametrizada por variables de entorno (renderizada desde go2rtc.yaml.template)
 streams:
   c2l_hd:
-    - eseecloud://admin:@192.168.1.41:80/livestream/11
+    - eseecloud://${CAMERA_USER:-admin}:${CAMERA_PASS:-}@${CAMERA_HOST}:${CAMERA_PORT:-80}/livestream/11
     - ffmpeg:c2l_hd#video=copy#audio=opus
   c2l_sd:
-    - eseecloud://admin:@192.168.1.41:80/livestream/12
+    - eseecloud://${CAMERA_USER:-admin}:${CAMERA_PASS:-}@${CAMERA_HOST}:${CAMERA_PORT:-80}/livestream/12
     - ffmpeg:c2l_sd#video=copy#audio=opus
 
 api:

@@ -257,6 +257,7 @@ describe('AI Integration, Migrations, Cooldown & Filters', () => {
       camera_id: 'c2l-live',
       frame_ts: 1700000000000,
       inference_ms: 95,
+      pipeline_age_ms: 142.6,
       image_w: 640,
       image_h: 360,
       detections: [
@@ -266,6 +267,7 @@ describe('AI Integration, Migrations, Cooldown & Filters', () => {
     });
     assert.ok(valid);
     assert.strictEqual(valid!.detections.length, 1);
+    assert.strictEqual(valid!.pipeline_age_ms, 143);
 
     const degraded = computeAdaptiveFps(4, 4, 4, 0);
     assert.strictEqual(degraded.changed, true);

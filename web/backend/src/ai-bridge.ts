@@ -54,6 +54,7 @@ export interface LiveAiFrameMessage {
   target_fps: number;
   effective_fps: number;
   real_fps: number;
+  pipeline_age_ms?: number;
   suppressed_static_count: number;
   detections: LiveAiDetection[];
 }
@@ -128,6 +129,9 @@ export function sanitizeLiveAiFrameMessage(raw: any): LiveAiFrameMessage | null 
     target_fps: Number(raw.target_fps) || config.AI_LIVE_FPS,
     effective_fps: Number(raw.effective_fps) || config.AI_LIVE_FPS,
     real_fps: Number(raw.real_fps) || 0,
+    ...(Number.isFinite(raw.pipeline_age_ms) && raw.pipeline_age_ms >= 0
+      ? { pipeline_age_ms: Math.round(Number(raw.pipeline_age_ms)) }
+      : {}),
     suppressed_static_count: Math.max(0, Number(raw.suppressed_static_count) || 0),
     detections,
   };
@@ -318,6 +322,7 @@ class AiEngineBridge {
   private liveEffectiveFps = config.AI_LIVE_FPS;
   private liveConsecutiveSlow = 0;
   private liveConsecutiveFast = 0;
+  private liveConsecutiveErrors = 0;
   private liveRecentCompletedAt: number[] = [];
   private liveLastErrorAt = 0;
 
@@ -583,6 +588,7 @@ class AiEngineBridge {
     this.liveEffectiveFps = config.AI_LIVE_FPS;
     this.liveConsecutiveSlow = 0;
     this.liveConsecutiveFast = 0;
+    this.liveConsecutiveErrors = 0;
     this.liveRecentCompletedAt = [];
     this.latestLiveFrame = null;
     this.lastSentLiveFrameTs = 0;
@@ -603,7 +609,7 @@ class AiEngineBridge {
       }, 3000);
     }
 
-    // Bridge initial ~10-16s RTSP IDR wait with 1 fps /snapshot.jpg polling ONLY until first RTSP frame arrives
+    // Bridge initial ~12-15s RTSP IDR wait with ~2 fps /snapshot.jpg polling ONLY until first RTSP frame arrives
     void this.pollWarmupSnapshot();
     this.liveWarmupTimer = setInterval(() => {
       if (this.liveFirstRtspFrame || !this.liveStreamActive) {
@@ -614,7 +620,7 @@ class AiEngineBridge {
         return;
       }
       void this.pollWarmupSnapshot();
-    }, 1000);
+    }, 500);
   }
 
   private stopLiveMode(): void {
@@ -659,12 +665,16 @@ class AiEngineBridge {
     const rtspUrl = `${config.GO2RTC_RTSP}/c2l_sd`;
     const args = [
       '-loglevel', 'error',
+      '-fflags', 'nobuffer',
+      '-flags', 'low_delay',
+      '-an', '-sn', '-dn',
       '-rtsp_transport', 'tcp',
-      '-analyzeduration', '500000',
-      '-probesize', '500000',
+      '-analyzeduration', '200000',
+      '-probesize', '131072',
       '-i', rtspUrl,
       '-fps_mode', 'passthrough',
       '-q:v', '6',
+      '-flush_packets', '1',
       '-f', 'image2pipe',
       '-vcodec', 'mjpeg',
       '-',
@@ -744,7 +754,7 @@ class AiEngineBridge {
   }
 
   private async pollWarmupSnapshot(): Promise<void> {
-    if (!this.liveStreamActive || this.liveFirstRtspFrame || this.latestLiveFrame || this.liveInFlight) return;
+    if (!this.liveStreamActive || this.liveFirstRtspFrame || this.latestLiveFrame || this.liveInFlight || this.inFlight) return;
     try {
       const snap = await getLiveSnapshotBuffer();
       if (!this.liveStreamActive || this.liveFirstRtspFrame || this.latestLiveFrame) return;
@@ -783,10 +793,12 @@ class AiEngineBridge {
         dayNight,
         annotate: false,
         includeStatic: true,
-        timeoutMs: 2000,
+        timeoutMs: 3000,
       });
 
       if (!this.liveStreamActive) return;
+
+      this.liveConsecutiveErrors = 0;
 
       const rttMs = Date.now() - t0;
       const budgetMs = Math.max(320, (1000 / Math.max(1, this.liveEffectiveFps)) * 1.15);
@@ -837,6 +849,7 @@ class AiEngineBridge {
         target_fps: config.AI_LIVE_FPS,
         effective_fps: this.liveEffectiveFps,
         real_fps: this.getRealLiveFps(nowMs),
+        pipeline_age_ms: Math.max(0, nowMs - frameTs),
         suppressed_static_count: data.suppressed_static_count || 0,
         detections: Array.isArray(data.detections)
           ? data.detections.map((d) => ({
@@ -853,10 +866,16 @@ class AiEngineBridge {
         aiBridgeEvents.emit('live-frame', payload);
       }
     } catch (err: any) {
+      this.liveConsecutiveErrors++;
+      this.lastError = err?.message || 'Error conectando con ai-engine';
+      // Tolerate up to 2 transient frame timeouts (e.g. during motion snapshot burst) before flagging unavailable
+      if (this.liveConsecutiveErrors < 3) {
+        this.liveConsecutiveSlow++;
+        return;
+      }
       this.liveLastErrorAt = Date.now();
       const prevState = this.liveState;
       this.liveState = 'ai_unavailable';
-      this.lastError = err?.message || 'Error conectando con ai-engine';
       this.warnRateLimited(`IA en vivo no disponible (video/grabación siguen activos): ${this.lastError}`);
       if (prevState !== 'ai_unavailable') {
         this.emitLiveStatus();

@@ -5,13 +5,13 @@
 
 ## 1. Resumen y Arquitectura
 
-Este sistema transforma una cámara doméstica **EseeCloud C2L-Y-A** (192.168.1.40) —cuyo firmware viene con el puerto 554 cerrado de fábrica para forzar el uso de la app móvil— en un sistema NVR local profesional, autónomo, seguro y con interfaz web moderna en **Angular 19** y **Node.js / TypeScript**.
+Este sistema transforma una cámara doméstica **EseeCloud C2L-Y-A** (`CAMERA_HOST`) —cuyo firmware viene con el puerto 554 cerrado de fábrica para forzar el uso de la app móvil— en un sistema NVR local profesional, autónomo, seguro y con interfaz web moderna en **Angular 19** y **Node.js / TypeScript**.
 
 ```
                            RED LOCAL (LAN)
                       ┌────────────────────────┐
                       │  Cámara C2L-Y-A PTZ    │
-                      │     192.168.1.40       │
+                      │    <CAMERA_HOST>       │
                       └──────────┬─────────────┘
                                  │ HTTP (SDP + RTP interleaved /livestream/11)
                                  │ HTTP CGI (/cgi-bin/hi3510/ptzctrl.cgi)
@@ -141,7 +141,7 @@ Ubicación: `/home/chkdsk/c2l_nvr/.env`
 
 ```ini
 # Configuración de Cámara
-CAMERA_HOST=192.168.1.40
+CAMERA_HOST=192.168.1.100
 CAMERA_PORT=80
 CAMERA_USER=admin
 CAMERA_PASS=

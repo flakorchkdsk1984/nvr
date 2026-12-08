@@ -29,9 +29,9 @@ services:
 
     environment:
       # ========================================================================
-      # 1. DIRECCIÓN IP DE LA CÁMARA (¡Cámbiala aquí si tu cámara cambia de IP!)
+      # 1. DIRECCIÓN IP DE LA CÁMARA (Fuente única: CAMERA_HOST en .env)
       # ========================================================================
-      - CAMERA_HOST=${CAMERA_HOST:-192.168.1.41}
+      - CAMERA_HOST=${CAMERA_HOST:?Configura CAMERA_HOST en .env}
       - CAMERA_PORT=${CAMERA_PORT:-80}
       - CAMERA_USER=${CAMERA_USER:-admin}
       - CAMERA_PASS=${CAMERA_PASS:-}
@@ -119,8 +119,8 @@ services:
       - AI_MODEL_SHA256=${AI_MODEL_SHA256:-427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7}
       - AI_ORT_THREADS=${AI_ORT_THREADS:-2}
       - AI_CONF_GLOBAL=${AI_CONF_GLOBAL:-0.40}
-      - AI_CONF_PER_CLASS=${AI_CONF_PER_CLASS:-persona:0.38,perro:0.35,gato:0.35,auto:0.45,moto:0.40,bicicleta:0.40}
-      - AI_MIN_AREA_RATIO=${AI_MIN_AREA_RATIO:-0.003}
+      - AI_CONF_PER_CLASS=${AI_CONF_PER_CLASS:-persona:0.32,perro:0.35,gato:0.35,auto:0.45,moto:0.40,bicicleta:0.40}
+      - AI_MIN_AREA_RATIO=${AI_MIN_AREA_RATIO:-0.002}
       - AI_NIGHT_CONF_OFFSET=${AI_NIGHT_CONF_OFFSET:--0.04}
       - AI_SUPPRESS_STATIC_VEHICLES=${AI_SUPPRESS_STATIC_VEHICLES:-true}
       - AI_STATIC_MIN_CHANGED_PCT=${AI_STATIC_MIN_CHANGED_PCT:-5.0}

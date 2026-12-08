@@ -38,11 +38,11 @@ class InferenceJob:
 
 
 class BoundedInferenceWorker:
-    """Single-worker queue with maxsize=1 that evicts stale queued frames instead of accumulating lag."""
+    """Single-worker queue with maxsize=2 so motion events and live frames overlap cleanly without lag buildup."""
 
     def __init__(self, det: YoloxOnnxDetector) -> None:
         self._detector = det
-        self._queue: queue.Queue[InferenceJob] = queue.Queue(maxsize=1)
+        self._queue: queue.Queue[InferenceJob] = queue.Queue(maxsize=2)
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
         self._busy = False
