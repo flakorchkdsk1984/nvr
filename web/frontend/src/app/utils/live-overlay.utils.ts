@@ -98,6 +98,9 @@ export function validateLiveAiFramePayload(raw: any): LiveAiFrameMessage | null 
     target_fps: Number(raw.target_fps) || 4,
     effective_fps: Number(raw.effective_fps) || 4,
     real_fps: Number(raw.real_fps) || 0,
+    ...(Number.isFinite(raw.pipeline_age_ms) && raw.pipeline_age_ms >= 0
+      ? { pipeline_age_ms: Math.round(Number(raw.pipeline_age_ms)) }
+      : {}),
     suppressed_static_count: Math.max(0, Number(raw.suppressed_static_count) || 0),
     detections: cleanDets,
   };
@@ -215,7 +218,27 @@ export function computeEffectiveBoxTtlMs(
   effectiveFps: number
 ): number {
   const fps = realFps > 0 ? realFps : (effectiveFps > 0 ? effectiveFps : 2);
-  return Math.max(baseTtlMs, Math.min(2000, Math.round(2200 / Math.max(0.8, fps))));
+  return Math.max(baseTtlMs, Math.min(1100, Math.round(2200 / Math.max(0.8, fps))));
+}
+
+/**
+ * Aligns browser overlay presentation delay with the actual MSE video buffer latency
+ * minus server-side capture-to-SSE pipeline age, while preserving manual user fine-trim.
+ */
+export function computeSyncedOverlayDelayMs(
+  streamMode: 'mse' | 'hls' | 'snapshot',
+  userDelayMs: number,
+  mseLatencyMs: number,
+  pipelineAgeMs: number = 0
+): number {
+  if (streamMode === 'snapshot') return 0;
+  if (streamMode === 'hls') return Math.max(userDelayMs, 1500);
+  const safeAge = Number.isFinite(pipelineAgeMs) && pipelineAgeMs > 0 ? pipelineAgeMs : 0;
+  const trimOffsetMs = userDelayMs - 350;
+  if (Number.isFinite(mseLatencyMs) && mseLatencyMs > 0) {
+    return Math.round(Math.max(0, Math.min(1500, mseLatencyMs - safeAge + trimOffsetMs)));
+  }
+  return Math.round(Math.max(0, Math.min(1500, userDelayMs - safeAge)));
 }
 
 function normalizedCenterDistance(
