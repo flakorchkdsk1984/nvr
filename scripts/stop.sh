@@ -45,11 +45,29 @@ docker_compose_cmd stop
 
 if [ "$INCLUDE_LEGACY" -eq 1 ]; then
   log_info "Deteniendo procesos heredados fuera de Docker..."
-  pkill -TERM -f "scripts/recorder\.sh" 2>/dev/null || true
-  pkill -TERM -f "/home/chkdsk/bin/ffmpeg.*c2l_hd" 2>/dev/null || true
-  pkill -TERM -f "/home/chkdsk/bin/go2rtc" 2>/dev/null || true
-  pkill -TERM -f "web/backend/dist/server\.js" 2>/dev/null || true
-  sleep 1
+  legacy_patterns=(
+    "scripts/recorder\.sh"
+    "/home/chkdsk/bin/ffmpeg.*c2l_hd"
+    "/home/chkdsk/bin/go2rtc"
+    "web/backend/dist/server\.js"
+  )
+  for pat in "${legacy_patterns[@]}"; do
+    pkill -TERM -f "$pat" 2>/dev/null || true
+  done
+  for _ in 1 2 3 4 5 6; do
+    still_alive=0
+    for pat in "${legacy_patterns[@]}"; do
+      if pgrep -f "$pat" >/dev/null 2>&1; then
+        still_alive=1
+        break
+      fi
+    done
+    [ "$still_alive" -eq 0 ] && break
+    sleep 0.5
+  done
+  for pat in "${legacy_patterns[@]}"; do
+    pkill -KILL -f "$pat" 2>/dev/null || true
+  done
 fi
 
 log_info "C2L NVR detenido correctamente."
