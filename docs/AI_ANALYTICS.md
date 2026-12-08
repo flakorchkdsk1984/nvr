@@ -5,7 +5,7 @@
 ```
 ┌───────────────────────────────────────────┐
 │               Host LAN                    │
-│  Cámara EseeCloud C2L-Y-A (192.168.1.40)  │
+│  Cámara EseeCloud C2L-Y-A (<CAMERA_HOST>) │
 └────────────────────┬──────────────────────┘
                      │ RTSP / HTTP snapshot.jpg
 ┌────────────────────▼──────────────────────┐       Red interna Docker (`ai_internal`, `internal: true`)

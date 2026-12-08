@@ -138,6 +138,7 @@ export interface LiveAiFrameMessage {
   target_fps: number;
   effective_fps: number;
   real_fps: number;
+  pipeline_age_ms?: number;
   suppressed_static_count: number;
   detections: LiveAiDetection[];
 }

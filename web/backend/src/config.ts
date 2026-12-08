@@ -34,7 +34,7 @@ const defaultFfprobe = fs.existsSync('/usr/bin/ffprobe')
   : 'ffprobe';
 
 const ConfigSchema = z.object({
-  CAMERA_HOST: z.string().default('192.168.1.40'),
+  CAMERA_HOST: z.string().min(1).default('192.168.1.100'),
   CAMERA_PORT: z.coerce.number().default(80),
   CAMERA_USER: z.string().default('admin'),
   CAMERA_PASS: z.string().default(''),
