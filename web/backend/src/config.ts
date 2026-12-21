@@ -107,7 +107,7 @@ const ConfigSchema = z.object({
   STATS_LEGACY_GAP_HOURS: z.coerce.number().min(0.25).max(24).default(1),
   STATS_MAX_EXPORT_ROWS: z.coerce.number().int().min(100).max(50000).default(10000),
 
-  APP_BUILD: z.string().default('v1.4.0'),
+  APP_BUILD: z.string().default('v1.5.0'),
 });
 
 const parsed = ConfigSchema.safeParse(process.env);
