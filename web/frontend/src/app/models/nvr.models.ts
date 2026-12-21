@@ -465,3 +465,52 @@ export interface StatsQualityResponse {
   };
   milestones: StatsMilestone[];
 }
+
+export type ThemeSkin = 'default' | 'light' | 'wasteland' | 'cyberpunk' | 'coquette';
+export type SettingSource = 'default' | 'env' | 'settings.json';
+
+export interface UiPreferences {
+  themeSkin: ThemeSkin;
+  compactControls: boolean;
+  imageRatio: number;
+  showOverlayIndicators: boolean;
+  liveAiEnabled: boolean;
+  liveAiShowStatic: boolean;
+  liveAiDelayMs: number;
+}
+
+export interface StorageValidationResult {
+  path: string;
+  exists: boolean;
+  writable: boolean;
+  persistentMount: boolean;
+  freeBytes: number;
+  totalBytes: number;
+  error?: string;
+}
+
+export interface EffectiveSettings {
+  schemaVersion: number;
+  updatedAt: string | null;
+  recoveryWarning: string | null;
+  cameraHost: string;
+  cameraPort: number;
+  cameraUser: string;
+  hasCameraPass: boolean;
+  recordingsDir: string;
+  recordingsHostPath: string;
+  whitelistedRecordingsDirs: string[];
+  storageValidation: StorageValidationResult;
+  retentionDays: number;
+  recordingMode: 'continuous' | 'motion' | 'paused';
+  ui: UiPreferences;
+  sources: Record<string, SettingSource>;
+}
+
+export interface CameraTestResult {
+  ok: boolean;
+  status?: number;
+  latencyMs: number;
+  bytes?: number;
+  error?: string;
+}

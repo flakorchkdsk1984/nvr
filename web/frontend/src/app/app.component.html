@@ -67,15 +67,18 @@
       }
 
       <button
+        type="button"
         class="btn-theme-switch"
         [class.cyber]="themeSkin() === 'cyberpunk'"
         (click)="toggleThemeSkin()"
-        [title]="themeSkin() === 'cyberpunk' ? 'Volver al skin moderno' : 'Activar skin Cyberpunk CRT'"
+        title="Cambiar tema (5 estados cíclicos)"
       >
-        @if (themeSkin() === 'cyberpunk') {
-          🖥️ CRT_CYBER
-        } @else {
-          🌆 Cyberpunk
+        @switch (themeSkin()) {
+          @case ('light') { ☀️ Claro }
+          @case ('wasteland') { 🔥 Wasteland }
+          @case ('cyberpunk') { 🌆 Cyberpunk }
+          @case ('coquette') { 🎀 Coquette }
+          @default { 🌙 Oscuro }
         }
       </button>
 
@@ -84,15 +87,18 @@
   } @else {
     <div class="header-status">
       <button
+        type="button"
         class="btn-theme-switch"
         [class.cyber]="themeSkin() === 'cyberpunk'"
         (click)="toggleThemeSkin()"
-        [title]="themeSkin() === 'cyberpunk' ? 'Volver al skin moderno' : 'Activar skin Cyberpunk CRT'"
+        title="Cambiar tema (5 estados cíclicos)"
       >
-        @if (themeSkin() === 'cyberpunk') {
-          🖥️ CRT_CYBER
-        } @else {
-          🌆 Cyberpunk
+        @switch (themeSkin()) {
+          @case ('light') { ☀️ Claro }
+          @case ('wasteland') { 🔥 Wasteland }
+          @case ('cyberpunk') { 🌆 Cyberpunk }
+          @case ('coquette') { 🎀 Coquette }
+          @default { 🌙 Oscuro }
         }
       </button>
     </div>
@@ -1616,45 +1622,180 @@
           }
         </section>
 
-        <!-- Settings & IP Configuration -->
+        <!-- Settings & IP Configuration (Redesigned Fase 3) -->
         <section class="sys-card config-card">
           <div class="config-header">
-            <h3>⚙️ Configuración de Cámara IP y Grabaciones</h3>
-            <span class="subtext">Modifica la dirección IP de la cámara o la ruta de almacenamiento sin reiniciar manualmente</span>
-          </div>
-
-          <form (ngSubmit)="saveConfig()" class="config-form">
-            <div class="form-row">
-              <div class="form-group">
-                <label for="camIp">IP de la Cámara</label>
-                <input id="camIp" type="text" [(ngModel)]="configCameraHost" name="camIp" placeholder="CAMERA_HOST (desde .env)" required />
-              </div>
-              <div class="form-group">
-                <label for="camPort">Puerto HTTP</label>
-                <input id="camPort" type="number" [(ngModel)]="configCameraPort" name="camPort" placeholder="80" required />
-              </div>
+            <div>
+              <h3>⚙️ Configuración del Sistema</h3>
+              <span class="subtext">Persistencia verificada en <code>/app/data/settings.json</code></span>
             </div>
-
-            <div class="form-row">
-              <div class="form-group">
-                <label for="recDir">Ruta de Grabaciones (Carpeta o Volumen)</label>
-                <input id="recDir" type="text" [(ngModel)]="configRecordingsDir" name="recDir" placeholder="/home/chkdsk/c2l_nvr/recordings" required />
-              </div>
-              <div class="form-group">
-                <label for="retDays">Días de Retención</label>
-                <input id="retDays" type="number" [(ngModel)]="configRetentionDays" name="retDays" min="1" max="365" required />
-              </div>
-            </div>
-
-            <div class="config-actions">
-              <button type="submit" class="btn-save-config" [disabled]="configSaving()">
-                {{ configSaving() ? 'Guardando y reconectando...' : '💾 Guardar y Aplicar Cambios' }}
-              </button>
-              @if (configMsg()) {
-                <span class="config-msg" [class.error]="configMsgIsError()">{{ configMsg() }}</span>
+            <div class="config-status-badges">
+              @if (isSettingsDirty()) {
+                <span class="badge-dirty">● Cambios sin guardar</span>
+              }
+              @if (settingsSavedAt()) {
+                <span class="badge-verified">✓ Guardado y verificado a las {{ settingsSavedAt() }}</span>
               }
             </div>
-          </form>
+          </div>
+
+          @if (effectiveSettings()?.recoveryWarning) {
+            <div class="settings-alert warning">
+              ⚠️ {{ effectiveSettings()?.recoveryWarning }}
+            </div>
+          }
+
+          <div class="settings-layout">
+            <nav class="settings-nav" aria-label="Secciones de configuración">
+              <button type="button" [class.active]="settingsSection() === 'camera'" (click)="settingsSection.set('camera')">📷 Cámara</button>
+              <button type="button" [class.active]="settingsSection() === 'recordings'" (click)="settingsSection.set('recordings')">💾 Grabaciones</button>
+              <button type="button" [class.active]="settingsSection() === 'presets'" (click)="settingsSection.set('presets')">🧭 Presets PTZ</button>
+              <button type="button" [class.active]="settingsSection() === 'ai'" (click)="settingsSection.set('ai')">🤖 IA y Estadísticas</button>
+              <button type="button" [class.active]="settingsSection() === 'appearance'" (click)="settingsSection.set('appearance')">🎨 Apariencia</button>
+              <button type="button" [class.active]="settingsSection() === 'system'" (click)="settingsSection.set('system')">🖥️ Sistema</button>
+            </nav>
+
+            <form (ngSubmit)="saveConfig()" class="config-form settings-panel">
+              @if (settingsSection() === 'camera') {
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="camIp">IP o Hostname de la Cámara <small class="src-tag">{{ effectiveSettings()?.sources?.['cameraHost'] || 'env' }}</small></label>
+                    <input id="camIp" type="text" [(ngModel)]="configCameraHost" name="camIp" placeholder="192.168.1.45" required />
+                  </div>
+                  <div class="form-group">
+                    <label for="camPort">Puerto HTTP</label>
+                    <input id="camPort" type="number" [(ngModel)]="configCameraPort" name="camPort" min="1" max="65535" required />
+                  </div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="camUser">Usuario</label>
+                    <input id="camUser" type="text" [(ngModel)]="configCameraUser" name="camUser" />
+                  </div>
+                  <div class="form-group">
+                    <label for="camPass">Cambiar Contraseña {{ effectiveSettings()?.hasCameraPass ? '(configurada)' : '(vacía)' }}</label>
+                    <input id="camPass" type="password" [(ngModel)]="configNewCameraPass" name="camPass" placeholder="Dejar vacío para mantener" autocomplete="new-password" />
+                  </div>
+                </div>
+                <div class="inline-test-row">
+                  <button type="button" class="btn-secondary" (click)="testCamera()" [disabled]="cameraTesting()">
+                    {{ cameraTesting() ? 'Probando...' : '🔌 Probar conexión' }}
+                  </button>
+                  @if (cameraTestResult(); as ct) {
+                    <span class="test-result" [class.ok]="ct.ok" [class.err]="!ct.ok">
+                      {{ ct.ok ? '✓ Snapshot OK (' + ct.latencyMs + ' ms)' : '✕ ' + (ct.error || 'Error') }}
+                    </span>
+                  }
+                </div>
+              }
+
+              @if (settingsSection() === 'recordings') {
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="recMode">Modo de Grabación</label>
+                    <select id="recMode" [(ngModel)]="configRecordingMode" name="recMode">
+                      <option value="motion">Solo movimiento</option>
+                      <option value="continuous">Continuo 24/7</option>
+                      <option value="paused">Pausado</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="retDays">Días de Retención (1–365)</label>
+                    <input id="retDays" type="number" [(ngModel)]="configRetentionDays" name="retDays" min="1" max="365" required />
+                  </div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="recDir">Destino en Contenedor (lista blanca)</label>
+                    <select id="recDir" [(ngModel)]="configRecordingsDir" name="recDir">
+                      @for (dir of (effectiveSettings()?.whitelistedRecordingsDirs || [configRecordingsDir]); track dir) {
+                        <option [value]="dir">{{ dir }}</option>
+                      }
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label>Ruta en Host (solo lectura)</label>
+                    <input type="text" [value]="effectiveSettings()?.recordingsHostPath || '/home/chkdsk/c2l_nvr/recordings'" readonly class="readonly-input" />
+                  </div>
+                </div>
+                <div class="inline-test-row">
+                  <button type="button" class="btn-secondary" (click)="testStorage()" [disabled]="storageTesting()">
+                    {{ storageTesting() ? 'Validando...' : '🧪 Probar escritura' }}
+                  </button>
+                  @if (storageTestResult(); as stRes) {
+                    <span class="test-result" [class.ok]="stRes.writable && stRes.persistentMount" [class.err]="!stRes.writable || !stRes.persistentMount">
+                      {{ stRes.writable ? (stRes.persistentMount ? '✓ Volumen persistente escribible' : '⚠️ Escribible pero NO es volumen persistente') : '✕ ' + (stRes.error || 'No escribible') }}
+                    </span>
+                  }
+                </div>
+              }
+
+              @if (settingsSection() === 'presets') {
+                <div class="presets-editor">
+                  @for (p of presetsDraft(); track $index) {
+                    <div class="preset-edit-row">
+                      <input type="text" [(ngModel)]="p.emoji" [name]="'pEmoji' + $index" class="preset-emoji-in" maxlength="8" aria-label="Icono" />
+                      <input type="number" [(ngModel)]="p.number" [name]="'pNum' + $index" class="preset-num-in" min="1" max="255" aria-label="Número" />
+                      <input type="text" [(ngModel)]="p.name" [name]="'pName' + $index" class="preset-name-in" maxlength="40" aria-label="Nombre" />
+                      <button type="button" class="btn-mini" (click)="movePresetRow($index, -1)" title="Subir">↑</button>
+                      <button type="button" class="btn-mini" (click)="movePresetRow($index, 1)" title="Bajar">↓</button>
+                      <button type="button" class="btn-mini danger" (click)="removePresetRow($index)" title="Eliminar">✕</button>
+                    </div>
+                  }
+                  <div class="inline-test-row">
+                    <button type="button" class="btn-secondary" (click)="addPresetRow()">+ Agregar Preset</button>
+                    <button type="button" class="btn-secondary" (click)="savePresetsDraft()" [disabled]="presetsSaving()">
+                      {{ presetsSaving() ? 'Guardando...' : '💾 Guardar Presets' }}
+                    </button>
+                    @if (presetsMsg()) {
+                      <span class="test-result ok">{{ presetsMsg() }}</span>
+                    }
+                  </div>
+                </div>
+              }
+
+              @if (settingsSection() === 'ai') {
+                <div class="info-box">
+                  <p>Motor IA: <strong>{{ nvr.aiStatus()?.engine?.model || 'YOLOX-Tiny' }}</strong> ({{ nvr.aiStatus()?.engine?.status || 'desconocido' }})</p>
+                  <p>Modo en vivo: <strong>{{ nvr.aiStatus()?.live?.status || 'idle' }}</strong> ({{ nvr.aiStatus()?.live?.effectiveFps || 0 }} fps)</p>
+                  <p class="subtext">Las estadísticas se almacenan en <code>/app/data/nvr.db</code>.</p>
+                </div>
+              }
+
+              @if (settingsSection() === 'appearance') {
+                <div class="appearance-box">
+                  <p>Selecciona el tema visual de la interfaz (se guarda en el navegador y en <code>settings.json</code>):</p>
+                  <div class="theme-segmented large" role="group" aria-label="Tema de la aplicación">
+                    <button type="button" class="theme-seg-btn" [class.active]="themeSkin() === 'default'" (click)="setThemeSkin('default')">🌙 Oscuro</button>
+                    <button type="button" class="theme-seg-btn" [class.active]="themeSkin() === 'light'" (click)="setThemeSkin('light')">☀️ Claro</button>
+                    <button type="button" class="theme-seg-btn wasteland-btn" [class.active]="themeSkin() === 'wasteland'" (click)="setThemeSkin('wasteland')">🔥 Wasteland</button>
+                    <button type="button" class="theme-seg-btn" [class.active]="themeSkin() === 'cyberpunk'" (click)="setThemeSkin('cyberpunk')">🌆 Cyberpunk</button>
+                    <button type="button" class="theme-seg-btn" [class.active]="themeSkin() === 'coquette'" (click)="setThemeSkin('coquette')">🎀 Coquette</button>
+                  </div>
+                </div>
+              }
+
+              @if (settingsSection() === 'system') {
+                <div class="info-box">
+                  <p>Build: <strong>{{ nvr.health()?.build || 'v1.5.0' }}</strong></p>
+                  <p>Esquema de configuración: <strong>v{{ effectiveSettings()?.schemaVersion || 1 }}</strong></p>
+                  <p>Última actualización: <strong>{{ effectiveSettings()?.updatedAt || 'N/A' }}</strong></p>
+                </div>
+              }
+
+              <div class="config-actions">
+                <button type="submit" class="btn-save-config" [disabled]="configSaving() || !isSettingsDirty()">
+                  {{ configSaving() ? 'Guardando y aplicando...' : '💾 Guardar y Aplicar' }}
+                </button>
+                <button type="button" class="btn-secondary" (click)="revertSettings()" [disabled]="!isSettingsDirty() || configSaving()">
+                  ↩️ Revertir
+                </button>
+                @if (configMsg()) {
+                  <span class="config-msg" [class.error]="configMsgIsError()">{{ configMsg() }}</span>
+                }
+              </div>
+            </form>
+          </div>
         </section>
 
         <!-- System Logs -->

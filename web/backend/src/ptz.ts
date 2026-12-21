@@ -74,10 +74,38 @@ function loadPresets(): Record<number, PresetInfo> {
 
 function savePresets(presets: Record<number, PresetInfo>) {
   try {
-    fs.writeFileSync(presetsFile, JSON.stringify(presets, null, 2), 'utf8');
+    if (!fs.existsSync(config.DATA_DIR)) {
+      fs.mkdirSync(config.DATA_DIR, { recursive: true });
+    }
+    const tmpPath = `${presetsFile}.tmp.${process.pid}.${Date.now()}`;
+    fs.writeFileSync(tmpPath, JSON.stringify(presets, null, 2), 'utf8');
+    if (fs.existsSync(presetsFile)) {
+      try {
+        fs.copyFileSync(presetsFile, `${presetsFile}.bak`);
+      } catch {}
+    }
+    fs.renameSync(tmpPath, presetsFile);
   } catch (err) {
     addLog('error', 'Failed to save presets file', String(err));
   }
+}
+
+export function replacePresetsList(items: Array<{ number: number; name: string; emoji?: string }>): PresetInfo[] {
+  const current = loadPresets();
+  const next: Record<number, PresetInfo> = { ...current };
+  const nowIso = new Date().toISOString();
+  for (const item of items) {
+    if (item.number >= 1 && item.number <= MAX_PRESETS) {
+      next[item.number] = {
+        number: item.number,
+        name: item.name.trim() || `Preset ${item.number}`,
+        emoji: (item.emoji || '🎯').trim() || '🎯',
+        updatedAt: nowIso,
+      };
+    }
+  }
+  savePresets(next);
+  return Object.values(next).sort((a, b) => a.number - b.number);
 }
 
 export function getPtzConfig(): PtzConfig {
