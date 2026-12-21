@@ -25,6 +25,10 @@ import {
   TimelinePagination,
   EventRecordingMatch,
   LiveOverlayState,
+  ThemeSkin,
+  EffectiveSettings,
+  CameraTestResult,
+  StorageValidationResult,
 } from './models/nvr.models';
 import {
   LiveDetectionTracker,
@@ -230,7 +234,21 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
   deleteDayLoading = signal<boolean>(false);
 
   // Manual quick recording & UI Skin state
-  themeSkin = signal<'default' | 'cyberpunk'>('default');
+  themeSkin = signal<ThemeSkin>('default');
+  settingsSection = signal<'camera' | 'recordings' | 'presets' | 'ai' | 'appearance' | 'system'>('camera');
+  effectiveSettings = signal<EffectiveSettings | null>(null);
+  settingsBaseline = signal<string>('');
+  settingsSavedAt = signal<string | null>(null);
+  cameraTestResult = signal<CameraTestResult | null>(null);
+  storageTestResult = signal<StorageValidationResult | null>(null);
+  cameraTesting = signal(false);
+  storageTesting = signal(false);
+  configCameraUser = 'admin';
+  configNewCameraPass = '';
+  configRecordingMode: 'continuous' | 'motion' | 'paused' = 'motion';
+  presetsDraft = signal<PresetInfo[]>([]);
+  presetsSaving = signal(false);
+  presetsMsg = signal('');
   manualRecordLoading = signal<boolean>(false);
   manualElapsedText = signal<string>('00:00');
   manualLastSavedMsg = signal<string>('');
@@ -624,22 +642,31 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
     });
   }
 
-  // UI Skin Switcher (Modern Dark <-> Cyberpunk CRT)
-  toggleThemeSkin() {
-    const nextSkin = this.themeSkin() === 'cyberpunk' ? 'default' : 'cyberpunk';
-    this.applyThemeSkin(nextSkin);
+  // UI Skin Switcher (Oscuro | Claro | Wasteland)
+  setThemeSkin(skin: ThemeSkin, persistToBackend = true) {
+    this.applyThemeSkin(skin);
     try {
-      localStorage.setItem('nvr_theme_skin', nextSkin);
+      localStorage.setItem('nvr_theme_skin', skin);
     } catch {}
+    if (persistToBackend && this.nvr.currentUser()) {
+      this.nvr.saveSettings({ ui: { themeSkin: skin } }).subscribe({ error: () => {} });
+    }
   }
 
-  private applyThemeSkin(skin: 'default' | 'cyberpunk') {
+  toggleThemeSkin() {
+    const order: ThemeSkin[] = ['default', 'light', 'wasteland', 'cyberpunk', 'coquette'];
+    const idx = order.indexOf(this.themeSkin());
+    const nextSkin = order[(idx + 1) % order.length];
+    this.setThemeSkin(nextSkin);
+  }
+
+  private applyThemeSkin(skin: ThemeSkin) {
     this.themeSkin.set(skin);
     if (typeof document !== 'undefined') {
-      if (skin === 'cyberpunk') {
-        document.documentElement.setAttribute('data-theme', 'cyberpunk');
-      } else {
+      if (skin === 'default') {
         document.documentElement.removeAttribute('data-theme');
+      } else {
+        document.documentElement.setAttribute('data-theme', skin);
       }
     }
   }
@@ -1955,15 +1982,159 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
   }
 
   // System & Storage
+  private currentSettingsSignature(): string {
+    return JSON.stringify({
+      cameraHost: this.configCameraHost.trim(),
+      cameraPort: Number(this.configCameraPort),
+      cameraUser: this.configCameraUser.trim(),
+      newCameraPass: this.configNewCameraPass,
+      recordingsDir: this.configRecordingsDir,
+      retentionDays: Number(this.configRetentionDays),
+      recordingMode: this.configRecordingMode,
+    });
+  }
+
+  isSettingsDirty(): boolean {
+    const base = this.settingsBaseline();
+    if (!base) return false;
+    return base !== this.currentSettingsSignature();
+  }
+
   loadConfig() {
-    this.nvr.fetchConfig().subscribe({
+    this.nvr.fetchSettings().subscribe({
       next: (cfg) => {
         if (cfg) {
+          this.effectiveSettings.set(cfg);
           this.configCameraHost = cfg.cameraHost;
           this.configCameraPort = cfg.cameraPort;
+          this.configCameraUser = cfg.cameraUser;
+          this.configNewCameraPass = '';
           this.configRecordingsDir = cfg.recordingsDir;
           this.configRetentionDays = cfg.retentionDays;
+          this.configRecordingMode = cfg.recordingMode;
+          this.storageTestResult.set(cfg.storageValidation);
+          if (cfg.ui?.themeSkin) {
+            this.applyThemeSkin(cfg.ui.themeSkin);
+          }
+          this.settingsBaseline.set(this.currentSettingsSignature());
         }
+      },
+      error: () => {
+        this.nvr.fetchConfig().subscribe({
+          next: (cfg) => {
+            if (cfg) {
+              this.configCameraHost = cfg.cameraHost;
+              this.configCameraPort = cfg.cameraPort;
+              this.configRecordingsDir = cfg.recordingsDir;
+              this.configRetentionDays = cfg.retentionDays;
+              this.settingsBaseline.set(this.currentSettingsSignature());
+            }
+          },
+        });
+      },
+    });
+    this.nvr.fetchPresetsList().subscribe({
+      next: (res) => {
+        if (res?.presets) this.presetsDraft.set(res.presets.map((p) => ({ ...p })));
+      },
+    });
+  }
+
+  revertSettings() {
+    const cfg = this.effectiveSettings();
+    if (!cfg) return;
+    this.configCameraHost = cfg.cameraHost;
+    this.configCameraPort = cfg.cameraPort;
+    this.configCameraUser = cfg.cameraUser;
+    this.configNewCameraPass = '';
+    this.configRecordingsDir = cfg.recordingsDir;
+    this.configRetentionDays = cfg.retentionDays;
+    this.configRecordingMode = cfg.recordingMode;
+    this.configMsg.set('');
+    this.configMsgIsError.set(false);
+    this.settingsBaseline.set(this.currentSettingsSignature());
+  }
+
+  testCamera() {
+    this.cameraTesting.set(true);
+    this.cameraTestResult.set(null);
+    this.nvr
+      .testCameraConnection({
+        cameraHost: this.configCameraHost,
+        cameraPort: this.configCameraPort,
+        cameraUser: this.configCameraUser,
+        newCameraPass: this.configNewCameraPass || undefined,
+      })
+      .subscribe({
+        next: (res) => {
+          this.cameraTesting.set(false);
+          this.cameraTestResult.set(res);
+        },
+        error: (err) => {
+          this.cameraTesting.set(false);
+          this.cameraTestResult.set({
+            ok: false,
+            latencyMs: 0,
+            error: err.error?.error || err.message || 'Error de conexión',
+          });
+        },
+      });
+  }
+
+  testStorage() {
+    this.storageTesting.set(true);
+    this.nvr.testStorageTarget(this.configRecordingsDir).subscribe({
+      next: (res) => {
+        this.storageTesting.set(false);
+        this.storageTestResult.set(res);
+      },
+      error: (err) => {
+        this.storageTesting.set(false);
+        this.storageTestResult.set({
+          path: this.configRecordingsDir,
+          exists: false,
+          writable: false,
+          persistentMount: false,
+          freeBytes: 0,
+          totalBytes: 0,
+          error: err.error?.error || err.message || 'Error al validar almacenamiento',
+        });
+      },
+    });
+  }
+
+  addPresetRow() {
+    const list = this.presetsDraft();
+    const nextNum = list.length > 0 ? Math.max(...list.map((p) => p.number)) + 1 : 1;
+    this.presetsDraft.set([...list, { number: Math.min(255, nextNum), name: `Posición ${nextNum}`, emoji: '📍' }]);
+  }
+
+  removePresetRow(index: number) {
+    const list = [...this.presetsDraft()];
+    list.splice(index, 1);
+    this.presetsDraft.set(list);
+  }
+
+  movePresetRow(index: number, delta: -1 | 1) {
+    const list = [...this.presetsDraft()];
+    const target = index + delta;
+    if (target < 0 || target >= list.length) return;
+    [list[index], list[target]] = [list[target], list[index]];
+    this.presetsDraft.set(list);
+  }
+
+  savePresetsDraft() {
+    this.presetsSaving.set(true);
+    this.presetsMsg.set('');
+    this.nvr.savePresetsList(this.presetsDraft()).subscribe({
+      next: (res) => {
+        this.presetsSaving.set(false);
+        this.presetsDraft.set(res.presets.map((p) => ({ ...p })));
+        this.presetsMsg.set(`Presets guardados (${res.presets.length})`);
+      },
+      error: (err) => {
+        this.presetsSaving.set(false);
+        this.presetsMsg.set(err.error?.error || 'Error guardando presets');
       },
     });
   }
@@ -1972,18 +2143,38 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
     this.configSaving.set(true);
     this.configMsg.set('');
     this.nvr
-      .saveConfig({
-        cameraHost: this.configCameraHost,
-        cameraPort: this.configCameraPort,
+      .saveSettings({
+        cameraHost: this.configCameraHost.trim(),
+        cameraPort: Number(this.configCameraPort),
+        cameraUser: this.configCameraUser.trim(),
+        newCameraPass: this.configNewCameraPass || undefined,
         recordingsDir: this.configRecordingsDir,
-        retentionDays: this.configRetentionDays,
+        retentionDays: Number(this.configRetentionDays),
+        recordingMode: this.configRecordingMode,
       })
       .subscribe({
         next: (res) => {
           this.configSaving.set(false);
-          this.configMsgIsError.set(!res.success);
-          this.configMsg.set(res.message);
-          if (res.success) {
+          this.configMsgIsError.set(!res.ok);
+          if (res.effective) {
+            this.effectiveSettings.set(res.effective);
+            this.configCameraHost = res.effective.cameraHost;
+            this.configCameraPort = res.effective.cameraPort;
+            this.configCameraUser = res.effective.cameraUser;
+            this.configNewCameraPass = '';
+            this.configRecordingsDir = res.effective.recordingsDir;
+            this.configRetentionDays = res.effective.retentionDays;
+            this.configRecordingMode = res.effective.recordingMode;
+            this.storageTestResult.set(res.effective.storageValidation);
+            this.settingsBaseline.set(this.currentSettingsSignature());
+          }
+          const hhmm = new Date(res.savedAt || Date.now()).toLocaleTimeString('es-CL', {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          this.settingsSavedAt.set(hhmm);
+          this.configMsg.set(`Guardado y verificado a las ${hhmm}`);
+          if (res.streamRestarted) {
             setTimeout(() => {
               if (this.activeTab() === 'live') {
                 this.initLivePlayer();
@@ -1994,7 +2185,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
         error: (err) => {
           this.configSaving.set(false);
           this.configMsgIsError.set(true);
-          this.configMsg.set(err.error?.error || err.message);
+          this.configMsg.set(err.error?.error || err.message || 'Error al guardar configuración');
         },
       });
   }

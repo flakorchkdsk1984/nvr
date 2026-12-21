@@ -31,7 +31,18 @@ import {
   getPtzConfig,
   savePtzConfig,
   getPtzMetrics,
+  replacePresetsList,
 } from './ptz.js';
+import {
+  applyPersistedSettingsOnBoot,
+  getEffectiveSettingsSnapshot,
+  savePersistedSettings,
+  validateRecordingsTarget,
+  isValidCameraHost,
+  UiPreferencesSchema,
+} from './settings.js';
+
+applyPersistedSettingsOnBoot();
 import {
   getAvailableDays,
   scanDateFolder,
@@ -707,6 +718,176 @@ fastify.register(async (protectedRoutes) => {
     }
     const { cameraHost, cameraPort, recordingsDir, retentionDays } = parsed.data;
     return await updateCameraConfig(cameraHost, cameraPort, recordingsDir, retentionDays);
+  });
+
+  // New Settings API (Fase 1 & 2)
+  protectedRoutes.get('/api/settings', async () => {
+    return getEffectiveSettingsSnapshot();
+  });
+
+  protectedRoutes.put('/api/settings', async (req, reply) => {
+    const schema = z.object({
+      cameraHost: z.string().min(1).optional(),
+      cameraPort: z.coerce.number().int().min(1).max(65535).optional(),
+      cameraUser: z.string().min(1).max(64).optional(),
+      newCameraPass: z.string().max(128).optional(),
+      recordingsDir: z.string().min(1).optional(),
+      retentionDays: z.coerce.number().int().min(1).max(365).optional(),
+      recordingMode: z.enum(['continuous', 'motion', 'paused']).optional(),
+      ui: UiPreferencesSchema.partial().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.status(400).send({
+        error: 'Parámetros de configuración inválidos',
+        details: parsed.error.flatten(),
+      });
+    }
+
+    const data = parsed.data;
+    if (data.cameraHost !== undefined && !isValidCameraHost(data.cameraHost)) {
+      return reply.status(400).send({ error: 'IP o hostname de cámara inválido' });
+    }
+
+    let storageValidation = undefined;
+    if (data.recordingsDir !== undefined) {
+      storageValidation = validateRecordingsTarget(data.recordingsDir);
+      if (!storageValidation.writable || storageValidation.error) {
+        return reply.status(400).send({
+          error: storageValidation.error || 'Ruta de grabaciones no permitida o no escribible',
+          storage: storageValidation,
+        });
+      }
+    }
+
+    const hostOrPortChanged =
+      (data.cameraHost !== undefined && data.cameraHost !== config.CAMERA_HOST) ||
+      (data.cameraPort !== undefined && data.cameraPort !== config.CAMERA_PORT) ||
+      (data.cameraUser !== undefined && data.cameraUser !== config.CAMERA_USER) ||
+      (data.newCameraPass !== undefined && data.newCameraPass.length > 0);
+
+    const patch: Record<string, unknown> = {};
+    if (data.cameraHost !== undefined) patch.cameraHost = data.cameraHost.trim();
+    if (data.cameraPort !== undefined) patch.cameraPort = data.cameraPort;
+    if (data.cameraUser !== undefined) patch.cameraUser = data.cameraUser.trim();
+    if (data.newCameraPass !== undefined && data.newCameraPass.length > 0) {
+      patch.cameraPass = data.newCameraPass;
+    }
+    if (data.recordingsDir !== undefined) patch.recordingsDir = data.recordingsDir;
+    if (data.retentionDays !== undefined) patch.retentionDays = data.retentionDays;
+    if (data.recordingMode !== undefined) patch.recordingMode = data.recordingMode;
+    if (data.ui !== undefined) patch.ui = data.ui;
+
+    const { savedAt } = savePersistedSettings(patch as any);
+
+    if (
+      data.cameraHost !== undefined ||
+      data.cameraPort !== undefined ||
+      data.recordingsDir !== undefined ||
+      data.retentionDays !== undefined
+    ) {
+      await updateCameraConfig(
+        data.cameraHost ?? config.CAMERA_HOST,
+        data.cameraPort ?? config.CAMERA_PORT,
+        data.recordingsDir,
+        data.retentionDays
+      );
+    }
+
+    addLog(
+      'info',
+      `Configuración guardada (host=${config.CAMERA_HOST}:${config.CAMERA_PORT}, dir=${config.RECORDINGS_DIR}, retention=${config.RETENTION_DAYS}d, streamRestart=${hostOrPortChanged})`
+    );
+
+    return {
+      ok: true,
+      savedAt,
+      streamRestarted: hostOrPortChanged,
+      storage: storageValidation,
+      effective: getEffectiveSettingsSnapshot(),
+    };
+  });
+
+  protectedRoutes.post('/api/settings/test-camera', async (req, reply) => {
+    const schema = z.object({
+      cameraHost: z.string().min(1).optional(),
+      cameraPort: z.coerce.number().int().min(1).max(65535).optional(),
+      cameraUser: z.string().optional(),
+      newCameraPass: z.string().optional(),
+    });
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.status(400).send({ ok: false, error: 'Parámetros inválidos' });
+    }
+    const host = (parsed.data.cameraHost || config.CAMERA_HOST).trim();
+    const port = parsed.data.cameraPort || config.CAMERA_PORT;
+    if (!isValidCameraHost(host)) {
+      return reply.status(400).send({ ok: false, error: 'IP o hostname inválido' });
+    }
+    const user = parsed.data.cameraUser || config.CAMERA_USER;
+    const pass =
+      parsed.data.newCameraPass && parsed.data.newCameraPass.length > 0
+        ? parsed.data.newCameraPass
+        : config.CAMERA_PASS;
+
+    const url = `http://${host}:${port}/snapshot.jpg`;
+    const auth = Buffer.from(`${user}:${pass}`).toString('base64');
+    const started = Date.now();
+    try {
+      const res = await fetch(url, {
+        headers: { Authorization: `Basic ${auth}` },
+        signal: AbortSignal.timeout(5000),
+      });
+      const latencyMs = Date.now() - started;
+      if (!res.ok) {
+        return { ok: false, status: res.status, latencyMs, error: `HTTP ${res.status}` };
+      }
+      const buf = await res.arrayBuffer();
+      return { ok: true, status: res.status, latencyMs, bytes: buf.byteLength };
+    } catch (err: any) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - started,
+        error: err?.message || 'Error de conexión',
+      };
+    }
+  });
+
+  protectedRoutes.post('/api/settings/test-storage', async (req, reply) => {
+    const schema = z.object({
+      recordingsDir: z.string().min(1).optional(),
+    });
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.status(400).send({ valid: false, error: 'Parámetros inválidos' });
+    }
+    const target = parsed.data.recordingsDir || config.RECORDINGS_DIR;
+    return validateRecordingsTarget(target);
+  });
+
+  protectedRoutes.get('/api/presets', async () => {
+    return { presets: getPresetsList() };
+  });
+
+  protectedRoutes.put('/api/presets', async (req, reply) => {
+    const schema = z.object({
+      presets: z
+        .array(
+          z.object({
+            number: z.coerce.number().int().min(1).max(255),
+            name: z.string().trim().min(1).max(40),
+            emoji: z.string().trim().max(8).optional(),
+          })
+        )
+        .max(32),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.status(400).send({ error: 'Formato de presets inválido' });
+    }
+    const saved = replacePresetsList(parsed.data.presets);
+    addLog('info', `Presets PTZ actualizados (${saved.length} elementos)`);
+    return { ok: true, presets: saved };
   });
 
   // Logs

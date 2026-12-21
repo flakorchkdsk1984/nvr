@@ -26,6 +26,10 @@ import {
   StatsBreakdownResponse,
   StatsQualityResponse,
   StatsBucket,
+  EffectiveSettings,
+  StorageValidationResult,
+  CameraTestResult,
+  UiPreferences,
 } from '../models/nvr.models';
 
 @Injectable({
@@ -244,6 +248,65 @@ export class NvrService {
         this.fetchHealth().subscribe();
         this.fetchStorage().subscribe();
         this.fetchLogs().subscribe();
+      })
+    );
+  }
+
+  // Persisted Settings & Validation (Fase 1-4)
+  fetchSettings(): Observable<EffectiveSettings> {
+    return this.http.get<EffectiveSettings>('/api/settings');
+  }
+
+  saveSettings(data: {
+    cameraHost?: string;
+    cameraPort?: number;
+    cameraUser?: string;
+    newCameraPass?: string;
+    recordingsDir?: string;
+    retentionDays?: number;
+    recordingMode?: 'continuous' | 'motion' | 'paused';
+    ui?: Partial<UiPreferences>;
+  }): Observable<{
+    ok: boolean;
+    savedAt: string;
+    streamRestarted: boolean;
+    storage?: StorageValidationResult;
+    effective: EffectiveSettings;
+  }> {
+    return this.http.put<any>('/api/settings', data).pipe(
+      tap(() => {
+        this.fetchHealth().subscribe();
+        this.fetchStorage().subscribe();
+        this.fetchLogs().subscribe();
+      })
+    );
+  }
+
+  testCameraConnection(data: {
+    cameraHost?: string;
+    cameraPort?: number;
+    cameraUser?: string;
+    newCameraPass?: string;
+  }): Observable<CameraTestResult> {
+    return this.http.post<CameraTestResult>('/api/settings/test-camera', data);
+  }
+
+  testStorageTarget(recordingsDir?: string): Observable<StorageValidationResult> {
+    return this.http.post<StorageValidationResult>('/api/settings/test-storage', { recordingsDir });
+  }
+
+  fetchPresetsList(): Observable<{ presets: PresetInfo[] }> {
+    return this.http.get<{ presets: PresetInfo[] }>('/api/presets').pipe(
+      tap((res) => {
+        if (res?.presets) this.presets.set(res.presets);
+      })
+    );
+  }
+
+  savePresetsList(presets: PresetInfo[]): Observable<{ ok: boolean; presets: PresetInfo[] }> {
+    return this.http.put<{ ok: boolean; presets: PresetInfo[] }>('/api/presets', { presets }).pipe(
+      tap((res) => {
+        if (res?.presets) this.presets.set(res.presets);
       })
     );
   }

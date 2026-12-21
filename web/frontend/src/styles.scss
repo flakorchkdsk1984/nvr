@@ -14,7 +14,96 @@
   --warning: #f59e0b;
 }
 
-// Cyberpunk Retro CRT Computer Skin
+// Light Theme
+html[data-theme="light"] {
+  --bg-main: #f1f5f9;
+  --bg-card: #ffffff;
+  --bg-card-hover: #e2e8f0;
+  --border-color: #cbd5e1;
+  --text-main: #0f172a;
+  --text-muted: #475569;
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --accent: #0284c7;
+  --danger: #dc2626;
+  --success: #059669;
+  --warning: #d97706;
+}
+
+// Wasteland (Mad Max / Desert Rust & Copper)
+html[data-theme="wasteland"] {
+  --bg-main: #1a0f08;
+  --bg-card: #2b1a0e;
+  --bg-card-hover: #3a2414;
+  --border-color: #8a6a43;
+  --text-main: #f2e6d0;
+  --text-muted: #d4bfa0;
+  --primary: #ff7a1a;
+  --primary-hover: #ffb703;
+  --accent: #ffb703;
+  --danger: #c1121f;
+  --success: #84a98c;
+  --warning: #ffb703;
+
+  body {
+    background-image:
+      radial-gradient(circle at 20% 10%, rgba(255, 122, 26, 0.12), transparent 50%),
+      radial-gradient(circle at 80% 90%, rgba(193, 18, 31, 0.1), transparent 50%),
+      repeating-linear-gradient(0deg, rgba(138, 106, 67, 0.03) 0px, rgba(138, 106, 67, 0.03) 1px, transparent 1px, transparent 3px);
+  }
+
+  .sys-card,
+  .header,
+  .btn-save-config,
+  .theme-segmented {
+    border-color: #8a6a43;
+    box-shadow: inset 0 1px 0 rgba(255, 183, 3, 0.15), 0 4px 14px rgba(0, 0, 0, 0.5);
+  }
+
+  h1, h2, h3 {
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      transition: none !important;
+      animation: none !important;
+    }
+  }
+}
+
+// Coquette (Rosado, Morado & Lila)
+html[data-theme="coquette"] {
+  --bg-main: #241028;
+  --bg-card: #33173a;
+  --bg-card-hover: #45204f;
+  --border-color: #c084fc;
+  --text-main: #fdf2f8;
+  --text-muted: #f5d0fe;
+  --primary: #ec4899;
+  --primary-hover: #db2777;
+  --accent: #c084fc;
+  --danger: #fb7185;
+  --success: #6ee7b7;
+  --warning: #fcd34d;
+
+  body {
+    background-image:
+      radial-gradient(circle at 15% 15%, rgba(236, 72, 153, 0.18), transparent 45%),
+      radial-gradient(circle at 85% 85%, rgba(192, 132, 252, 0.18), transparent 45%);
+  }
+
+  .sys-card,
+  .header,
+  .btn-save-config,
+  .theme-segmented {
+    border-color: rgba(244, 114, 182, 0.55);
+    box-shadow: 0 4px 18px rgba(236, 72, 153, 0.18);
+  }
+}
+
+// Cyberpunk Retro Computer Skin
 html[data-theme="cyberpunk"] {
   --bg-main: #030a06;
   --bg-card: #07140d;

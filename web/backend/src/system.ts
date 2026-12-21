@@ -160,10 +160,15 @@ export async function updateCameraConfig(
   newRetention?: number
 ): Promise<{ success: boolean; message: string }> {
   try {
+    const hostChanged = config.CAMERA_HOST !== newHost || config.CAMERA_PORT !== newPort;
     config.CAMERA_HOST = newHost;
     config.CAMERA_PORT = newPort;
     if (newRecDir) config.RECORDINGS_DIR = newRecDir;
     if (newRetention) config.RETENTION_DAYS = newRetention;
+
+    if (!hostChanged) {
+      return { success: true, message: 'Configuración aplicada sin reiniciar el stream.' };
+    }
 
     // 1. Update .env if present
     const possibleEnv = [
