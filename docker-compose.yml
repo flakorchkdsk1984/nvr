@@ -40,6 +40,7 @@ services:
       # 2. POLÍTICAS DE GRABACIÓN Y RETENCIÓN
       # ========================================================================
       - RECORDINGS_DIR=/app/recordings
+      - RECORDINGS_HOST_PATH=${RECORDINGS_HOST_PATH:-/home/chkdsk/c2l_nvr/recordings}
       - SEGMENT_SECONDS=900          # 15 minutos por archivo MP4
       - RETENTION_DAYS=7             # Días de almacenamiento antes de purga automática
       - MAX_DISK_USAGE_PERCENT=90    # Límite de seguridad en disco
@@ -91,11 +92,11 @@ services:
       #    Cambia la ruta a la izquierda de ':' por la carpeta o disco donde
       #    deseas almacenar los videos de seguridad 24/7.
       #    Ejemplos:
-      #      - ./recordings:/app/recordings                 (carpeta local)
+      #      - ${RECORDINGS_HOST_PATH:-./recordings}:/app/recordings                 (carpeta local)
       #      - /mnt/disco_externo/nvr:/app/recordings       (disco secundario)
       #      - D:/Seguridad/Recordings:/app/recordings      (Windows)
       # ========================================================================
-      - ./recordings:/app/recordings
+      - ${RECORDINGS_HOST_PATH:-./recordings}:/app/recordings
       - ./data:/app/data
       - ./cache:/app/cache
 
