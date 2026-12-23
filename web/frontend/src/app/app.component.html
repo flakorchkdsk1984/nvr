@@ -510,7 +510,7 @@
               @if (nvr.motionActive()) {
                 <span class="status-item motion-badge">🚨 Sensor mov. ({{ nvr.motionScore().toFixed(1) }}%)</span>
               }
-              <span class="status-item mode-tag" title="Versión compilada del sistema">{{ nvr.health()?.build || 'v1.3.0-live' }}</span>
+              <span class="status-item mode-tag" title="Versión compilada del sistema">{{ nvr.health()?.build || 'v1.6.0' }}</span>
             </div>
           </div>
         </section>
@@ -702,6 +702,16 @@
               >
                 <span class="icon">⚡</span>
                 <span class="lbl">Solo Movimiento</span>
+              </button>
+              <button
+                class="btn-mode-choice"
+                [class.active-mode]="nvr.recorderStatus().mode === 'ia'"
+                (click)="setRecordingMode('ia')"
+                [disabled]="recorderLoading() || nvr.aiStatus()?.engine?.status !== 'healthy'"
+                [title]="nvr.aiStatus()?.engine?.status === 'healthy' ? 'Grabar solo cuando la IA confirma objeto relevante' : 'IA inactiva: ai-engine no disponible'"
+              >
+                <span class="icon">🤖</span>
+                <span class="lbl">Grabar con IA</span>
               </button>
               <button
                 class="btn-mode-choice"

@@ -120,7 +120,7 @@ const ConfigSchema = z.object({
   AI_MODE_RECOVERY_HYSTERESIS_S: z.coerce.number().int().min(10).max(300).default(60),
   AI_MODE_DETECTOR_MAX_SILENCE_S: z.coerce.number().int().min(15).max(600).default(60),
 
-  APP_BUILD: z.string().default('v1.5.0'),
+  APP_BUILD: z.string().default('v1.6.0'),
 });
 
 const parsed = ConfigSchema.safeParse(process.env);

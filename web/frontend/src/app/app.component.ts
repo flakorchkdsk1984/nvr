@@ -609,7 +609,7 @@ export class AppComponent implements OnInit, OnDestroy, AfterViewInit {
   }
 
   // Recorder Mode Control
-  setRecordingMode(mode: 'continuous' | 'motion' | 'paused') {
+  setRecordingMode(mode: 'continuous' | 'motion' | 'ia' | 'paused') {
     this.recorderLoading.set(true);
     this.nvr.setRecorderMode(mode).subscribe({
       next: () => {

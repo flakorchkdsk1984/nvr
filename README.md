@@ -306,6 +306,8 @@ El NVR incorpora clasificación local de eventos en **persona**, **animal** (`pe
 - Corre aislado en el contenedor `c2l_ai_engine` (Python 3.11 + OpenCV + ONNX Runtime CPU, red interna `ai_internal` sin puertos expuestos al host ni salida a internet).
 - **Modo eventos:** Se activa únicamente cuando `SoftwareMotionSource` detecta movimiento (con post-roll corto configurable), manteniendo consumo extra **0%** en reposo.
 - **Overlay en vivo bajo demanda (`v1.3.0`):** Interruptor **"🤖 IA en vivo"** en el reproductor web (apagado por defecto, con heartbeat y auto-apagado). Dibuja cajas normalizadas y alineadas en canvas HTML5 (`persona`, `animal`, `vehiculo`) sobre `rtsp://127.0.0.1:8554/c2l_sd` (`4 fps` por defecto con autodegradación, retardo ajustable y protección del OSD superior).
+- **Persistencia, Almacenamiento F: y Temas (`v1.5.0`):** Configuración atómica en `/app/data/settings.json`, montaje de grabaciones en disco externo vía `RECORDINGS_HOST_PATH`, menú de configuración por secciones y selector cíclico de 5 temas (`Oscuro`, `Claro`, `Wasteland`, `Cyberpunk`, `Coquette`).
+- **Modo de Grabación con IA (`v1.6.0`):** Nuevo modo **"🤖 Grabar con IA"** en `docs/RECORDING_MODES.md` con gating `isAiActive()`, respaldo automático a `motion` y migración reversible `003_add_ai_recording_clips`.
 - Si `ai-engine` se detiene, el NVR sigue grabando, mostrando video en vivo y detectando movimiento con normalidad.
 - Documentación completa: [docs/AI_ANALYTICS.md](docs/AI_ANALYTICS.md) y [docs/LICENSES.md](docs/LICENSES.md).
 
