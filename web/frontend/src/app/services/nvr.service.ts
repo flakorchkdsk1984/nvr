@@ -339,7 +339,7 @@ export class NvrService {
     );
   }
 
-  setRecorderMode(mode: 'continuous' | 'motion' | 'paused'): Observable<{ success: boolean; status: RecorderStatus }> {
+  setRecorderMode(mode: 'continuous' | 'motion' | 'ia' | 'paused'): Observable<{ success: boolean; status: RecorderStatus }> {
     return this.http.post<{ success: boolean; status: RecorderStatus }>('/api/recorder/mode', { mode }).pipe(
       tap((res) => {
         if (res.status) {

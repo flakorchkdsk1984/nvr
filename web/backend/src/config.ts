@@ -107,6 +107,19 @@ const ConfigSchema = z.object({
   STATS_LEGACY_GAP_HOURS: z.coerce.number().min(0.25).max(24).default(1),
   STATS_MAX_EXPORT_ROWS: z.coerce.number().int().min(100).max(50000).default(10000),
 
+  // AI Recording Mode (v1.6.0)
+  AI_REC_CLASSES: z.string().default('persona,perro,gato,auto,moto,bicicleta'),
+  AI_REC_MIN_CONFIDENCE: z.coerce.number().min(0.1).max(0.99).default(0.45),
+  AI_REC_CONFIRM_FRAMES: z.coerce.number().int().min(1).max(5).default(1),
+  AI_REC_CONFIRM_WINDOW_S: z.coerce.number().int().min(1).max(30).default(5),
+  AI_REC_PREROLL_S: z.coerce.number().int().min(5).max(30).default(15),
+  AI_REC_POSTROLL_S: z.coerce.number().int().min(5).max(120).default(25),
+  AI_REC_MAX_CLIP_S: z.coerce.number().int().min(30).max(3600).default(900),
+  AI_MODE_FALLBACK: z.enum(['motion', 'continuous']).default('motion'),
+  AI_MODE_HEALTH_MAX_AGE_S: z.coerce.number().int().min(5).max(300).default(45),
+  AI_MODE_RECOVERY_HYSTERESIS_S: z.coerce.number().int().min(10).max(300).default(60),
+  AI_MODE_DETECTOR_MAX_SILENCE_S: z.coerce.number().int().min(15).max(600).default(60),
+
   APP_BUILD: z.string().default('v1.5.0'),
 });
 

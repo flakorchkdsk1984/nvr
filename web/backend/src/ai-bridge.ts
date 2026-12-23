@@ -1008,3 +1008,37 @@ export function unregisterLiveAiViewer(viewerId: string): LiveAiStatusMessage {
 export function getLiveAiStatusSnapshot(viewerId?: string): LiveAiStatusMessage {
   return aiBridge.getLiveStatusMessage(viewerId);
 }
+
+export interface AiActiveCheckResult {
+  active: boolean;
+  reason: string;
+  lastCheckAt: string | null;
+}
+
+export function isAiActive(): AiActiveCheckResult {
+  if (!config.AI_ENABLED) {
+    return { active: false, reason: 'inactiva porque AI_ENABLED=false', lastCheckAt: null };
+  }
+  const st = aiBridge.getLiveStatusMessage();
+  if (st.status === 'ai_unavailable') {
+    return {
+      active: false,
+      reason: 'inactiva porque ai-engine no responde (/health)',
+      lastCheckAt: null,
+    };
+  }
+  return { active: true, reason: 'activa', lastCheckAt: new Date().toISOString() };
+}
+
+export function filterRelevantAiDetections(
+  detections: AiDetection[],
+  allowedClasses: Set<string>,
+  minConfidence: number
+): AiDetection[] {
+  return detections.filter((d) => {
+    if (d.static) return false;
+    if (!allowedClasses.has(d.class_name)) return false;
+    if (d.confidence < minConfidence) return false;
+    return true;
+  });
+}
