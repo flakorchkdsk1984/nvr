@@ -9,10 +9,13 @@ import { getMotionEngine } from './motion.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export type RecordingMode = 'continuous' | 'motion' | 'paused';
+export type RecordingMode = 'continuous' | 'motion' | 'ia' | 'paused';
 
 export interface RecorderStatus {
   mode: RecordingMode;
+  requestedMode?: RecordingMode;
+  effectiveMode?: RecordingMode;
+  fallbackReason?: string | null;
   active: boolean;
   isRecordingMotion: boolean;
   isRecordingManual: boolean;
@@ -56,7 +59,12 @@ class RecorderManager {
       const p = this.getModeFilePath();
       if (fs.existsSync(p)) {
         const data = JSON.parse(fs.readFileSync(p, 'utf8'));
-        if (data.mode === 'continuous' || data.mode === 'motion' || data.mode === 'paused') {
+        if (
+          data.mode === 'continuous' ||
+          data.mode === 'motion' ||
+          data.mode === 'ia' ||
+          data.mode === 'paused'
+        ) {
           return data.mode;
         }
       }

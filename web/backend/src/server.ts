@@ -653,14 +653,40 @@ fastify.register(async (protectedRoutes) => {
 
   protectedRoutes.post('/api/recorder/mode', async (req, reply) => {
     const schema = z.object({
-      mode: z.enum(['continuous', 'motion', 'paused']),
+      mode: z.enum(['continuous', 'motion', 'ia', 'paused']),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
-      return reply.status(400).send({ error: 'Modo inválido. Valores permitidos: continuous, motion, paused' });
+      return reply.status(400).send({ error: 'Modo inválido. Valores permitidos: continuous, motion, ia, paused' });
+    }
+    if (parsed.data.mode === 'ia') {
+      const { isAiActive } = await import('./ai-bridge.js');
+      const check = isAiActive();
+      if (!check.active) {
+        return reply.status(409).send({ error: `No se puede activar modo IA: ${check.reason}` });
+      }
     }
     const status = await getRecorderManager().setMode(parsed.data.mode);
     return { success: true, status };
+  });
+
+  protectedRoutes.get('/api/recorder/ai-mode/status', async () => {
+    const { isAiActive } = await import('./ai-bridge.js');
+    const st = getRecorderManager().getStatus();
+    const ai = isAiActive();
+    return {
+      requestedMode: st.requestedMode ?? st.mode,
+      effectiveMode: st.effectiveMode ?? st.mode,
+      fallbackReason: st.fallbackReason ?? null,
+      aiActive: ai.active,
+      aiReason: ai.reason,
+      classes: config.AI_REC_CLASSES.split(',').map((s) => s.trim()).filter(Boolean),
+      minConfidence: config.AI_REC_MIN_CONFIDENCE,
+      prerollSeconds: config.AI_REC_PREROLL_S,
+      postrollSeconds: config.AI_REC_POSTROLL_S,
+      maxClipSeconds: config.AI_REC_MAX_CLIP_S,
+      fallbackMode: config.AI_MODE_FALLBACK,
+    };
   });
 
   // Recorder Start / Stop

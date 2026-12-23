@@ -227,7 +227,7 @@ export interface TimelineResponse {
 }
 
 export interface RecorderStatus {
-  mode: 'continuous' | 'motion' | 'paused';
+  mode: 'continuous' | 'motion' | 'ia' | 'paused';
   active: boolean;
   isRecordingMotion: boolean;
   isRecordingManual?: boolean;

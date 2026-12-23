@@ -273,4 +273,50 @@ export function applyMigrations(db: DatabaseSync): void {
       migrateUp002(db);
     }
   }
+
+  const applied003 = db
+    .prepare(`SELECT id FROM schema_migrations WHERE id = ?`)
+    .get(MIGRATION_003_ID) as { id: string } | undefined;
+  if (!applied003) {
+    migrateUp003(db);
+  }
+}
+
+export const MIGRATION_003_ID = '003_add_ai_recording_clips';
+
+export function migrateUp003(db: DatabaseSync): void {
+  ensureMigrationsTable(db);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS recording_clips (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      file_path TEXT NOT NULL,
+      mode TEXT NOT NULL,
+      trigger_classes TEXT,
+      max_confidence REAL,
+      event_id INTEGER,
+      start_reason TEXT,
+      end_reason TEXT,
+      offset_s REAL DEFAULT 0,
+      started_at TEXT NOT NULL,
+      ended_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_clips_event_id ON recording_clips(event_id);
+    CREATE INDEX IF NOT EXISTS idx_clips_mode ON recording_clips(mode);
+    CREATE INDEX IF NOT EXISTS idx_clips_started_at ON recording_clips(started_at);
+  `);
+  db.prepare(`
+    INSERT OR IGNORE INTO schema_migrations (id, applied_at)
+    VALUES (?, ?)
+  `).run(MIGRATION_003_ID, new Date().toISOString());
+}
+
+export function migrateDown003(db: DatabaseSync): void {
+  ensureMigrationsTable(db);
+  db.exec(`
+    DROP INDEX IF EXISTS idx_clips_started_at;
+    DROP INDEX IF EXISTS idx_clips_mode;
+    DROP INDEX IF EXISTS idx_clips_event_id;
+    DROP TABLE IF EXISTS recording_clips;
+  `);
+  db.prepare(`DELETE FROM schema_migrations WHERE id = ?`).run(MIGRATION_003_ID);
 }
