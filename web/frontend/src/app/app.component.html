@@ -707,11 +707,11 @@
                 class="btn-mode-choice"
                 [class.active-mode]="nvr.recorderStatus().mode === 'ia'"
                 (click)="setRecordingMode('ia')"
-                [disabled]="recorderLoading() || nvr.aiStatus()?.engine?.status !== 'healthy'"
-                [title]="nvr.aiStatus()?.engine?.status === 'healthy' ? 'Grabar solo cuando la IA confirma objeto relevante' : 'IA inactiva: ai-engine no disponible'"
+                [disabled]="recorderLoading() || !nvr.aiStatus()?.online"
+                [title]="nvr.aiStatus()?.online ? 'Grabar por movimiento confirmado con IA' : 'IA inactiva: ai-engine no disponible'"
               >
                 <span class="icon">🤖</span>
-                <span class="lbl">Grabar con IA</span>
+                <span class="lbl">Movimiento con IA</span>
               </button>
               <button
                 class="btn-mode-choice"
