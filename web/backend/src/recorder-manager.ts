@@ -156,12 +156,42 @@ class RecorderManager {
     return this.getStatus();
   }
 
+  private appendJournal(event: string, details: Record<string, unknown> = {}): void {
+    try {
+      const p = path.join(config.DATA_DIR, 'recording_journal.jsonl');
+      const line = JSON.stringify({ ts: new Date().toISOString(), event, ...details }) + '\n';
+      fs.appendFileSync(p, line, 'utf8');
+    } catch {}
+  }
+
+  private ensureRecordingsDestinationValid(): boolean {
+    try {
+      if (!fs.existsSync(config.RECORDINGS_DIR)) {
+        fs.mkdirSync(config.RECORDINGS_DIR, { recursive: true });
+      }
+      const marker = path.join(config.RECORDINGS_DIR, '.c2l_recordings_marker');
+      if (!fs.existsSync(marker)) {
+        fs.writeFileSync(marker, `c2l_nvr=${new Date().toISOString()}\n`, 'utf8');
+      }
+      return true;
+    } catch (err: any) {
+      addLog('error', `Destino de grabaciones no válido (${config.RECORDINGS_DIR}): ${err.message}`);
+      this.appendJournal('destination_error', { dir: config.RECORDINGS_DIR, error: err.message });
+      return false;
+    }
+  }
+
   private async applyMode(mode: RecordingMode): Promise<void> {
     this.stopAll();
+    this.appendJournal('mode_applied', { mode });
+
+    if (mode !== 'paused') {
+      this.ensureRecordingsDestinationValid();
+    }
 
     if (mode === 'continuous') {
       this.startContinuous();
-    } else if (mode === 'motion') {
+    } else if (mode === 'motion' || mode === 'ia') {
       this.startMotionMode();
     } else if (mode === 'paused') {
       addLog('info', 'Grabación pausada');
